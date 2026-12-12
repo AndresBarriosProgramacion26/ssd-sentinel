@@ -224,7 +224,11 @@ pub fn validate_options(kind: &str, options: &Value) -> Result<(), String> {
         ),
         _ => return Err("Geçersiz iş türü.".into()),
     };
-    let optional_keys: &[&str] = if kind == "surface" { &["resume"] } else { &[] };
+    let optional_keys: &[&str] = if kind == "surface" {
+        &["resume", "start_lba", "end_lba", "allow_raw_remap"]
+    } else {
+        &[]
+    };
     if keys.iter().any(|k| !map.contains_key(*k))
         || map
             .keys()
@@ -236,6 +240,30 @@ pub fn validate_options(kind: &str, options: &Value) -> Result<(), String> {
         if let Some(resume) = map.get("resume") {
             if !resume.is_boolean() {
                 return Err("Geçersiz iş ayarı: resume".into());
+            }
+        }
+        if let Some(allow_raw) = map.get("allow_raw_remap") {
+            if !allow_raw.is_boolean() {
+                return Err("Geçersiz iş ayarı: allow_raw_remap".into());
+            }
+        }
+        let start_lba = match map.get("start_lba") {
+            Some(v) => Some(
+                v.as_u64()
+                    .ok_or_else(|| "Geçersiz iş ayarı: start_lba".to_string())?,
+            ),
+            None => None,
+        };
+        let end_lba = match map.get("end_lba") {
+            Some(v) => Some(
+                v.as_u64()
+                    .ok_or_else(|| "Geçersiz iş ayarı: end_lba".to_string())?,
+            ),
+            None => None,
+        };
+        if let (Some(s), Some(e)) = (start_lba, end_lba) {
+            if e <= s {
+                return Err("Geçersiz iş ayarı: end_lba > start_lba olmalıdır.".into());
             }
         }
     }

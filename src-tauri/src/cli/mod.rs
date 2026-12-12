@@ -441,7 +441,7 @@ pub fn run(args: &[String]) -> i32 {
                 }
             }
         }
-        "status" | "check" | "smart" | "report" | "tier" | "bench" => {
+        "status" | "check" | "smart" | "report" | "tier" | "bench" | "surface" => {
             let (core, cleanup) =
                 match build_core(snap, explicit_data_dir, explicit_smartctl, portable_flag) {
                     Ok(pair) => pair,
@@ -717,6 +717,184 @@ pub fn run(args: &[String]) -> i32 {
                         }
                     } else {
                         eprintln!("Usage: --cli bench <MOUNT> [--size-mib <N>] [--confirm]");
+                        code = 2;
+                    }
+                }
+                "surface" => {
+                    if let Some(target_arg) = pos.get(1) {
+                        let mode = match find_flag_value(args, "--mode") {
+                            Ok(Some(m)) => m,
+                            Ok(None) => "physical_scan".to_owned(),
+                            Err(e) => {
+                                eprintln!("{e}");
+                                core.shutdown();
+                                drop(temp_cleanup);
+                                return 2;
+                            }
+                        };
+                        if !matches!(
+                            mode.as_str(),
+                            "physical_scan" | "magnetic_refresh" | "bad_zone_isolate"
+                        ) {
+                            eprintln!(
+                                "Unsupported --mode '{mode}' (expected physical_scan, magnetic_refresh, or bad_zone_isolate)"
+                            );
+                            code = 2;
+                        } else {
+                            let is_mutating = mode != "physical_scan";
+                            if is_mutating && !confirm {
+                                eprintln!(
+                                    "Safety lock S1 active: pass --confirm to run mutating surface mode '{mode}' on {target_arg}"
+                                );
+                                code = 2;
+                            } else {
+                                let mount_opt = match find_flag_value(args, "--mount") {
+                                    Ok(v) => v,
+                                    Err(e) => {
+                                        eprintln!("{e}");
+                                        core.shutdown();
+                                        drop(temp_cleanup);
+                                        return 2;
+                                    }
+                                };
+                                let start_lba = match find_flag_value(args, "--start-lba") {
+                                    Ok(Some(v)) => match v.parse::<u64>() {
+                                        Ok(n) => Some(n),
+                                        Err(_) => {
+                                            eprintln!("Invalid --start-lba value: {v}");
+                                            core.shutdown();
+                                            drop(temp_cleanup);
+                                            return 2;
+                                        }
+                                    },
+                                    Ok(None) => None,
+                                    Err(e) => {
+                                        eprintln!("{e}");
+                                        core.shutdown();
+                                        drop(temp_cleanup);
+                                        return 2;
+                                    }
+                                };
+                                let end_lba = match find_flag_value(args, "--end-lba") {
+                                    Ok(Some(v)) => match v.parse::<u64>() {
+                                        Ok(n) => Some(n),
+                                        Err(_) => {
+                                            eprintln!("Invalid --end-lba value: {v}");
+                                            core.shutdown();
+                                            drop(temp_cleanup);
+                                            return 2;
+                                        }
+                                    },
+                                    Ok(None) => None,
+                                    Err(e) => {
+                                        eprintln!("{e}");
+                                        core.shutdown();
+                                        drop(temp_cleanup);
+                                        return 2;
+                                    }
+                                };
+                                let resume_flag = has_flag(args, "--resume");
+                                let allow_raw_remap = has_flag(args, "--allow-raw-remap");
+                                let found = state["disks"].as_array().and_then(|arr| {
+                                    arr.iter().find(|d| {
+                                        d["id"].as_str() == Some(target_arg.as_str())
+                                            || d["device"].as_str() == Some(target_arg.as_str())
+                                    })
+                                });
+                                let Some(disk_val) = found else {
+                                    eprintln!("Disk not found: {target_arg}");
+                                    core.shutdown();
+                                    drop(temp_cleanup);
+                                    return 1;
+                                };
+                                let disk_id = disk_val["id"].as_str().unwrap_or("").to_owned();
+                                let letter = mount_opt.unwrap_or_else(|| {
+                                    if cfg!(target_os = "linux") {
+                                        disk_val["device"].as_str().unwrap_or(target_arg).to_owned()
+                                    } else {
+                                        disk_val["volumes"]
+                                            .as_array()
+                                            .and_then(|vs| vs.first())
+                                            .and_then(|v| v["letter"].as_str())
+                                            .unwrap_or("")
+                                            .to_owned()
+                                    }
+                                });
+                                let mut opts = crate::jobs::surface_options(
+                                    &mode,
+                                    resume_flag.then_some(true),
+                                );
+                                if let Some(obj) = opts.as_object_mut() {
+                                    if let Some(s) = start_lba {
+                                        obj.insert("start_lba".into(), json!(s));
+                                    }
+                                    if let Some(e) = end_lba {
+                                        obj.insert("end_lba".into(), json!(e));
+                                    }
+                                    if allow_raw_remap {
+                                        obj.insert("allow_raw_remap".into(), json!(true));
+                                    }
+                                }
+                                let _unlock =
+                                    is_mutating.then(|| EphemeralWriteUnlock::acquire(&core));
+                                let conf = format!("surface:{disk_id}:{letter}:{mode}");
+                                match core.start_job(JobRequest {
+                                    kind: "surface".into(),
+                                    disk_id,
+                                    letter,
+                                    options: opts,
+                                    confirmation: conf,
+                                }) {
+                                    Ok(_) => {
+                                        let mut last_phase = String::new();
+                                        loop {
+                                            std::thread::sleep(std::time::Duration::from_millis(
+                                                250,
+                                            ));
+                                            let j = core.state()["job"].clone();
+                                            let phase =
+                                                j["phase"].as_str().unwrap_or("").to_owned();
+                                            if !phase.is_empty() && phase != last_phase {
+                                                eprintln!("[surface] {phase}");
+                                                last_phase = phase;
+                                            }
+                                            if !matches!(
+                                                j["status"].as_str(),
+                                                Some("preparing" | "running" | "cancelling")
+                                            ) {
+                                                if json_mode {
+                                                    println!(
+                                                        "{}",
+                                                        serde_json::to_string_pretty(&j)
+                                                            .unwrap_or_default()
+                                                    );
+                                                } else {
+                                                    let rs = &j["repair_summary"];
+                                                    println!(
+                                                        "Status: {} · {}",
+                                                        j["status"].as_str().unwrap_or("unknown"),
+                                                        rs["scope"].as_str().unwrap_or("")
+                                                    );
+                                                    if let Some(err) = j["error"].as_str() {
+                                                        eprintln!("Error: {err}");
+                                                    }
+                                                }
+                                                if j["status"].as_str() != Some("completed") {
+                                                    code = 1;
+                                                }
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        eprintln!("surface failed: {e}");
+                                        code = 1;
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        eprintln!("Usage: --cli surface <DISK_ID_OR_DEV> [--mode physical_scan|magnetic_refresh|bad_zone_isolate] [--mount <MOUNT>] [--start-lba <N>] [--end-lba <N>] [--allow-raw-remap] [--confirm]");
                         code = 2;
                     }
                 }
@@ -1261,5 +1439,51 @@ mod tests {
         assert_eq!(run(&vecs(&["--version"])), 0);
         assert_eq!(run(&vecs(&["-V"])), 0);
         assert_eq!(run(&vecs(&["--help"])), 0);
+    }
+
+    #[test]
+    fn surface_cli_enforces_s1_confirm_and_flag_validation() {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let fix = fixtures.to_string_lossy().into_owned();
+        // Missing target -> usage exit 2
+        assert_eq!(run(&vecs(&["surface", "--snapshot-dir", &fix])), 2);
+        // Invalid mode -> exit 2
+        assert_eq!(
+            run(&vecs(&[
+                "surface",
+                "/dev/sda",
+                "--mode",
+                "bogus",
+                "--snapshot-dir",
+                &fix
+            ])),
+            2
+        );
+        // Mutating magnetic_refresh without --confirm -> S1 blocked (exit 2)
+        assert_eq!(
+            run(&vecs(&[
+                "surface",
+                "/dev/sda",
+                "--mode",
+                "magnetic_refresh",
+                "--snapshot-dir",
+                &fix
+            ])),
+            2
+        );
+        // Positional parsing keeps value flags out of positional args
+        let args = vecs(&[
+            "surface",
+            "/dev/sda",
+            "--mode",
+            "physical_scan",
+            "--start-lba",
+            "1000",
+            "--end-lba",
+            "2000",
+            "--allow-raw-remap",
+            "--json",
+        ]);
+        assert_eq!(positional_args(&args), vec!["surface", "/dev/sda"]);
     }
 }

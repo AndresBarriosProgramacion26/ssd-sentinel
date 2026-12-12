@@ -57,6 +57,10 @@ pub(super) fn positional_args(args: &[String]) -> Vec<String> {
                 | "--top"
                 | "--min-size"
                 | "--category"
+                | "--mode"
+                | "--mount"
+                | "--start-lba"
+                | "--end-lba"
         ) {
             if args.get(i + 1).is_some_and(|v| !v.starts_with("--")) {
                 i += 2;
@@ -195,6 +199,9 @@ CLI SUBCOMMANDS:
     perf     [--json]
     smart    <DISK_ID> [--json] [--snapshot-dir <DIR>] [--data-dir <DIR>] [--smartctl <PATH>] [--portable]
     bench    <MOUNT_OR_LETTER> [--size-mib <N>] [--confirm] [--json] [--data-dir <DIR>] [--smartctl <PATH>] [--portable]
+    surface  <DISK_ID_OR_DEV> [--mode physical_scan|magnetic_refresh|bad_zone_isolate]
+             [--mount <MOUNT>] [--start-lba <N>] [--end-lba <N>] [--resume]
+             [--allow-raw-remap] [--confirm] [--json] [--data-dir <DIR>] [--smartctl <PATH>] [--portable]
     dev      <PATH> [--json]
     tier     <DISK_ID> <MOUNT_OR_LETTER> [--json] [--snapshot-dir <DIR>] [--data-dir <DIR>] [--smartctl <PATH>] [--portable]
     report   <OUT_HTML_OR_JSON> [--redact] [--json] [--snapshot-dir <DIR>] [--data-dir <DIR>] [--smartctl <PATH>] [--portable]",

@@ -1016,10 +1016,19 @@ impl Core {
                 );
             }
         }
+        let allow_raw_device_target = cfg!(target_os = "linux")
+            && request.kind == "surface"
+            && matches!(
+                request.options["mode"].as_str(),
+                Some("physical_scan" | "magnetic_refresh" | "bad_zone_isolate")
+            )
+            && request.letter == disk.device
+            && request.letter.starts_with("/dev/");
         if disk.os_serial.is_none()
             || disk.os_model.is_none()
             || disk.os_disk_number.is_none()
-            || !disk.volumes.iter().any(|v| v["letter"] == request.letter)
+            || (!allow_raw_device_target
+                && !disk.volumes.iter().any(|v| v["letter"] == request.letter))
         {
             return Err(self
                 .t(

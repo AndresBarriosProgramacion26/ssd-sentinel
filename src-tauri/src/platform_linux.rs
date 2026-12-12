@@ -677,6 +677,7 @@ pub fn inventory(cancel: &AtomicBool) -> Result<Value, String> {
                         .map(|n| n.to_string_lossy().into_owned())
                 }
             });
+        let is_ro = m.options.split(',').any(|o| o == "ro");
         volumes_by_disk.entry(disk_name).or_default().push(json!({
             "letter": m.mount_point,
             "mount_point": m.mount_point,
@@ -685,6 +686,7 @@ pub fn inventory(cancel: &AtomicBool) -> Result<Value, String> {
             "filesystem": m.fstype.to_ascii_uppercase(),
             "size_bytes": size_bytes,
             "free_bytes": free_bytes,
+            "read_only": is_ro,
         }));
     }
 
@@ -1087,6 +1089,174 @@ pub fn volume_disk_span(device_path: &str) -> Option<(u64, u64)> {
     ))
 }
 
+/// Returns true when half-open byte intervals `[a_start, a_start + a_len)` and
+/// `[b_start, b_start + b_len)` share at least one byte.
+pub fn ranges_overlap(a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool {
+    if a_len == 0 || b_len == 0 {
+        return false;
+    }
+    let a_end = a_start.saturating_add(a_len);
+    let b_end = b_start.saturating_add(b_len);
+    a_start < b_end && b_start < a_end
+}
+
+/// Resolves a Linux block device node (`/dev/sda`, `/dev/sda1`, `/dev/nvme0n1p2`) to
+/// `(parent_disk_name, partition_start_bytes)` using `/sys/class/block`.
+fn resolve_disk_and_offset(device_path: &str) -> Option<(String, u64)> {
+    let canonical = fs::canonicalize(device_path).ok()?;
+    let name = canonical.file_name()?.to_string_lossy().into_owned();
+    let class_dir = Path::new("/sys/class/block").join(&name);
+    if class_dir.join("partition").is_file() {
+        let start_bytes = read_u64(&class_dir.join("start"))
+            .unwrap_or(0)
+            .saturating_mul(512);
+        let resolved_sys = fs::canonicalize(&class_dir).ok()?;
+        let parent_name = resolved_sys
+            .parent()?
+            .file_name()?
+            .to_string_lossy()
+            .into_owned();
+        Some((parent_name, start_bytes))
+    } else if class_dir.exists() {
+        Some((name, 0))
+    } else {
+        None
+    }
+}
+
+/// Lists all kernel partitions on a physical disk as `(device_path, start_bytes, size_bytes)`.
+pub fn disk_partition_spans(disk_device: &str) -> Vec<(String, u64, u64)> {
+    let Some((disk_name, _)) = resolve_disk_and_offset(disk_device) else {
+        return Vec::new();
+    };
+    let bdir = Path::new("/sys/block").join(&disk_name);
+    let Ok(entries) = fs::read_dir(&bdir) else {
+        return Vec::new();
+    };
+    let mut parts = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let sp = entry.path();
+        if !sp.join("partition").is_file() {
+            continue;
+        }
+        let pname = entry.file_name().to_string_lossy().into_owned();
+        let start = read_u64(&sp.join("start")).unwrap_or(0).saturating_mul(512);
+        let size = read_u64(&sp.join("size")).unwrap_or(0).saturating_mul(512);
+        if size > 0 {
+            parts.push((format!("/dev/{pname}"), start, size));
+        }
+    }
+    parts.sort_by_key(|&(_, start, _)| start);
+    parts
+}
+
+/// Returns `Some(true)` if the block device is rotational (mechanical HDD), `Some(false)` for
+/// non-rotational SSD/NVMe, or `None` if `/sys/block/<disk>/queue/rotational` is unavailable.
+pub fn is_block_device_rotational(device_path: &str) -> Option<bool> {
+    let (disk_name, _) = resolve_disk_and_offset(device_path)?;
+    read_u64(
+        &Path::new("/sys/block")
+            .join(disk_name)
+            .join("queue/rotational"),
+    )
+    .map(|v| v != 0)
+}
+
+/// Checks `/proc/self/mountinfo` to determine whether `mount_point` is currently mounted read-only.
+pub fn mount_is_read_only(mount_point: &str) -> Option<bool> {
+    let raw = fs::read_to_string("/proc/self/mountinfo").ok()?;
+    let norm = mount_point.trim_end_matches('/');
+    let target = if norm.is_empty() { "/" } else { norm };
+    for line in raw.lines() {
+        let Some((left, right)) = line.split_once(" - ") else {
+            continue;
+        };
+        let lparts: Vec<&str> = left.split(' ').collect();
+        let rparts: Vec<&str> = right.split(' ').collect();
+        if lparts.len() < 6 || rparts.len() < 3 {
+            continue;
+        }
+        let mp = unescape_mount_field(lparts[4]);
+        let mp_norm = mp.trim_end_matches('/');
+        let mp_cmp = if mp_norm.is_empty() { "/" } else { mp_norm };
+        if mp_cmp == target {
+            let ro_vfs = lparts[5].split(',').any(|o| o == "ro");
+            let ro_sb = rparts[2].split(',').any(|o| o == "ro");
+            return Some(ro_vfs || ro_sb);
+        }
+    }
+    None
+}
+
+/// Lists all active mounts overlapping byte range `[offset, offset + len)` on `device_path`.
+/// Fails closed (returns `Err`) if `/proc/self/mountinfo` cannot be read.
+pub fn overlapping_mounts_for_disk_range(
+    device_path: &str,
+    offset: u64,
+    len: u64,
+) -> Result<Vec<(String, String, bool)>, String> {
+    let raw = fs::read_to_string("/proc/self/mountinfo")
+        .map_err(|e| format!("/proc/self/mountinfo okunamadı: {e}"))?;
+    let Some((disk_name, base_off)) = resolve_disk_and_offset(device_path) else {
+        return Err(format!(
+            "{device_path} için çekirdek blok disk eşlemesi doğrulanamadı."
+        ));
+    };
+    let abs_start = base_off.saturating_add(offset);
+    let mut part_spans: HashMap<String, (u64, u64)> = HashMap::new();
+    let mut part_to_disk: HashMap<String, String> = HashMap::new();
+    for (pdev, pstart, psize) in disk_partition_spans(&format!("/dev/{disk_name}")) {
+        if let Some(pname) = Path::new(&pdev).file_name().and_then(|s| s.to_str()) {
+            part_spans.insert(pname.to_owned(), (pstart, psize));
+            part_to_disk.insert(pname.to_owned(), disk_name.clone());
+        }
+    }
+    let mut phys_set = HashSet::new();
+    phys_set.insert(disk_name.clone());
+
+    let mut hits = Vec::new();
+    for line in raw.lines() {
+        let Some((left, right)) = line.split_once(" - ") else {
+            continue;
+        };
+        let lparts: Vec<&str> = left.split(' ').collect();
+        let rparts: Vec<&str> = right.split(' ').collect();
+        if lparts.len() < 6 || rparts.len() < 3 {
+            continue;
+        }
+        let src = unescape_mount_field(rparts[1]);
+        if !src.starts_with("/dev/") {
+            continue;
+        }
+        let canon = fs::canonicalize(&src)
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| src.clone());
+        let Some(src_name) = Path::new(&canon).file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let overlaps = if src_name == disk_name {
+            true
+        } else if let Some(&(pstart, psize)) = part_spans.get(src_name) {
+            ranges_overlap(abs_start, len, pstart, psize)
+        } else if src_name.starts_with("dm-") || src_name.starts_with("md") {
+            let mut visited = HashSet::new();
+            resolve_dm_parent_disks(src_name, &phys_set, &part_to_disk, &mut visited)
+                .iter()
+                .any(|p| p == &disk_name)
+        } else {
+            false
+        };
+        if overlaps {
+            let mp = unescape_mount_field(lparts[4]);
+            let is_ro =
+                lparts[5].split(',').any(|o| o == "ro") || rparts[2].split(',').any(|o| o == "ro");
+            hits.push((mp, canon, is_ro));
+        }
+    }
+    Ok(hits)
+}
+
 pub fn discover_smartctl() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
@@ -1300,5 +1470,15 @@ mod tests {
         assert_eq!(timespec_to_ns(1, -1), 0);
         assert_eq!(timespec_to_ns(2, 345), 2_000_000_345);
         assert_eq!(timespec_to_ns(i64::MAX, i64::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn ranges_overlap_handles_boundaries_and_empty_spans() {
+        assert!(!ranges_overlap(0, 0, 0, 4096));
+        assert!(!ranges_overlap(0, 4096, 4096, 4096));
+        assert!(ranges_overlap(0, 4096, 4095, 4096));
+        assert!(ranges_overlap(100, 50, 120, 10));
+        assert!(ranges_overlap(120, 10, 100, 50));
+        assert!(!ranges_overlap(200, 10, 100, 50));
     }
 }

@@ -149,6 +149,18 @@ pub fn validate_target(
     core.live_disk(&disk.id)?;
     let inventory = platform::inventory(&core.job_cancel)?;
     let mapped = platform::verify_disk_mapping(&core.disks()?, disk, &inventory)?;
+    #[cfg(target_os = "linux")]
+    if refresh && needed == 0 && letter == mapped.device && letter.starts_with("/dev/") {
+        if mapped.os_disk_number != disk.os_disk_number
+            || mapped.os_serial != disk.os_serial
+            || mapped.os_model != disk.os_model
+            || mapped.os_disk_number.is_none()
+            || !crate::linux_priv::is_valid_block_dev_path(letter)
+        {
+            return Err("Ham disk kimliği doğrulanamadı.".into());
+        }
+        return Ok(PathBuf::from(letter));
+    }
     let volumes: Vec<_> = inventory["disks"]
         .as_array()
         .into_iter()

@@ -209,15 +209,30 @@ pub fn show(
                 ))
                 .strong(),
             );
+            let is_hdd = disk["type"].as_str() == Some("HDD");
+            let raw_mode = matches!(
+                ui_state.surface_mode.as_str(),
+                "physical_scan" | "magnetic_refresh" | "bad_zone_isolate"
+            );
+            let surface_target = vol.clone().or_else(|| {
+                if raw_mode {
+                    disk["device"]
+                        .as_str()
+                        .filter(|d| d.starts_with("/dev/"))
+                        .map(str::to_owned)
+                } else {
+                    None
+                }
+            });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add_enabled(
-                        !busy && vol.is_some(),
+                        !busy && surface_target.is_some(),
                         egui::Button::new(pick(en, "Taramayı Başlat", "Start Surface Job")),
                     )
                     .clicked()
                 {
-                    if let Some(ref letter) = vol {
+                    if let Some(ref letter) = surface_target {
                         ui_state.modal = Some(PendingManifest::job(
                             disk,
                             JobRequest {
@@ -231,18 +246,26 @@ pub fn show(
                         ));
                     }
                 }
-                for (id, lbl) in [
-                    (
-                        "targeted_repair",
-                        pick(en, "Nokta Onarım", "Targeted Repair"),
-                    ),
+                let mut modes: Vec<(&str, &str)> = vec![
+                    ("magnetic_refresh", pick(en, "Sektör Onar", "Sector Repair")),
+                    ("targeted_repair", pick(en, "FS Kontrol", "FS Check")),
                     ("data_refresh", pick(en, "Veri Yenile", "Data Refresh")),
                     (
                         "physical_scan",
                         pick(en, "Tam Sektör (R/O)", "Physical Scan"),
                     ),
                     ("read_scan", pick(en, "Hızlı Doğrulama", "Read Scan")),
-                ] {
+                ];
+                if is_hdd {
+                    modes.insert(
+                        0,
+                        (
+                            "bad_zone_isolate",
+                            pick(en, "Ölü Bölge Kapat", "Isolate Dead Zones"),
+                        ),
+                    );
+                }
+                for (id, lbl) in modes {
                     if ui
                         .selectable_label(ui_state.surface_mode == id, lbl)
                         .clicked()
@@ -328,6 +351,17 @@ pub fn show(
             if let Some(tip) = hovered_tip {
                 resp.on_hover_text(tip);
             }
+            let rs = &sj["repair_summary"];
+            if let Some(scope) = rs["scope"].as_str().filter(|s| !s.is_empty()) {
+                ui.add_space(6.0);
+                ui.label(RichText::new(scope).size(12.0));
+            }
+            if let Some(diag_title) = rs["diagnosis"]["title"].as_str().filter(|s| !s.is_empty()) {
+                ui.label(RichText::new(diag_title).strong().size(12.5));
+                if let Some(diag_adv) = rs["diagnosis"]["advice"].as_str() {
+                    ui.label(RichText::new(diag_adv).size(12.0));
+                }
+            }
         }
     });
 }
@@ -349,6 +383,8 @@ mod tests {
             "physical_scan",
             "data_refresh",
             "targeted_repair",
+            "magnetic_refresh",
+            "bad_zone_isolate",
         ] {
             let opts = crate::jobs::surface_options(mode, None);
             crate::jobs::validate_options("surface", &opts)

@@ -11,6 +11,8 @@ use crate::{
     surface_triage::{self, Target, TargetKind},
 };
 mod checkpoint;
+#[cfg(any(target_os = "linux", test))]
+pub mod ntfs_map;
 mod quarantine;
 mod watchdog;
 mod zbr;

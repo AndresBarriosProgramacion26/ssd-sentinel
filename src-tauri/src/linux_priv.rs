@@ -81,6 +81,17 @@ pub enum HelperOp {
         direct: bool,
         include_data: bool,
     },
+    RawDeviceRemapSector {
+        device: String,
+        offset: u64,
+        len: usize,
+        verify_limit_ms: f64,
+    },
+    ExtBadBlocksMark {
+        device: String,
+        block_size: u32,
+        blocks: Vec<u64>,
+    },
     FsCheckReadOnly {
         device: String,
         fstype: String,
@@ -507,6 +518,8 @@ const BLKGETSIZE64: libc::c_ulong = 0x8008_1272;
 const BLKGETSIZE64: libc::c_ulong = 0x8004_1272;
 // FITRIM = _IOWR('X', 121, struct fstrim_range) = 0xC0185879
 const FITRIM_IOCTL: libc::c_ulong = 0xC018_5879;
+// BLKFLSBUF = _IO(0x12, 97) = 0x1261
+const BLKFLSBUF: libc::c_ulong = 0x0000_1261;
 
 pub(crate) fn ensure_fd_is_block_device(file: &std::fs::File, device: &str) -> Result<(), String> {
     let meta = file
@@ -656,6 +669,259 @@ pub fn read_raw_device_chunk(
         "bytes_read": n,
         "latency_ms": elapsed_ms,
         "data_hex": hex
+    }))
+}
+
+/// Performs a bounded, 4K-aligned `O_DIRECT | O_SYNC` zero-write + read-back verification
+/// on an **unmounted rotational HDD** block range to trigger firmware pending-sector remap.
+///
+/// Safety invariants enforced at the privileged boundary (S6, S9):
+/// - Strict block-device path validation + post-open `fstat` `S_IFBLK` + `BLKGETSIZE64` bounds.
+/// - Refuses any non-rotational SSD/NVMe (`queue/rotational == 0`).
+/// - Refuses if ANY overlapping partition or whole-disk mount exists in `/proc/self/mountinfo`.
+/// - Requires 4096-byte aligned `offset` and `len` within `4 KiB..=1 MiB`.
+pub fn remap_raw_device_sector(
+    device: &str,
+    offset: u64,
+    len: usize,
+    verify_limit_ms: f64,
+) -> Result<Value, String> {
+    if !is_valid_block_dev_path(device) {
+        return Err("Geçersiz blok aygıt yolu.".into());
+    }
+    if !offset.is_multiple_of(4096) {
+        return Err(format!(
+            "Ham sektör onarım ofseti 4096 bayt hizalı olmalıdır (ofset {offset})."
+        ));
+    }
+    if !(4096..=1024 * 1024).contains(&len) || !len.is_multiple_of(4096) {
+        return Err(format!(
+            "Ham sektör onarım uzunluğu 4 KiB–1 MiB arası 4096 katı olmalıdır ({len})."
+        ));
+    }
+    let raw_offset = libc::off_t::try_from(offset)
+        .map_err(|_| format!("Invalid LBA offset {offset}: exceeds off_t range"))?;
+
+    if crate::platform_linux::is_block_device_rotational(device) == Some(false) {
+        return Err(
+            "Ham sektör yeniden yazımı SSD/NVMe aygıtlarda kapalıdır (S6 NAND koruması).".into(),
+        );
+    }
+
+    let overlapping =
+        crate::platform_linux::overlapping_mounts_for_disk_range(device, offset, len as u64)?;
+    if !overlapping.is_empty() {
+        let mps: Vec<String> = overlapping
+            .iter()
+            .map(|(mp, src, ro)| format!("{mp} ({src}, {})", if *ro { "ro" } else { "rw" }))
+            .collect();
+        return Err(format!(
+            "Güvenlik engeli: hedef sektör aralığı şu an bağlı bir bölümle çakışıyor ({}). Ham sektör onarımı için önce bölümü ayırın (umount).",
+            mps.join(", ")
+        ));
+    }
+
+    let (mut file, mut used_direct) = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_DIRECT | libc::O_SYNC)
+        .open(device)
+    {
+        Ok(f) => (f, true),
+        Err(_) => (
+            OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_SYNC)
+                .open(device)
+                .map_err(|e| format!("{device} yazma için açılamadı: {e}"))?,
+            false,
+        ),
+    };
+    ensure_fd_is_block_device(&file, device)?;
+
+    let mut disk_bytes: u64 = 0;
+    let sz_rc = unsafe { libc::ioctl(file.as_raw_fd(), BLKGETSIZE64 as _, &mut disk_bytes) };
+    if sz_rc != 0 {
+        return Err(format!(
+            "BLKGETSIZE64 başarısız ({device}): {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let end = offset
+        .checked_add(len as u64)
+        .ok_or_else(|| "Hedef sektör aralığı taştı.".to_string())?;
+    if end > disk_bytes {
+        return Err(format!(
+            "Hedef sektör aralığı ({offset}..{end}) disk boyutunu ({disk_bytes}) aşıyor."
+        ));
+    }
+
+    let mut write_buf = RawAlignedBuf::new_zeroed(len)?;
+    let mut read_buf = RawAlignedBuf::new_zeroed(len)?;
+    let wslice = write_buf.as_mut_slice(len);
+    let rslice = read_buf.as_mut_slice(len);
+
+    // Write zeroes in 4K-aligned direct-sync I/O so firmware recomputes ECC or reallocates.
+    let t_write = Instant::now();
+    let mut written_total = 0usize;
+    while written_total < len {
+        let rc = unsafe {
+            libc::pwrite(
+                file.as_raw_fd(),
+                wslice[written_total..].as_ptr().cast::<libc::c_void>(),
+                len - written_total,
+                raw_offset + written_total as libc::off_t,
+            )
+        };
+        if rc > 0 {
+            written_total += rc as usize;
+            continue;
+        }
+        if rc == 0 {
+            return Err("Ham sektör yazımı beklenmeden 0 bayt döndü.".into());
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        if used_direct && written_total == 0 && err.raw_os_error() == Some(libc::EINVAL) {
+            file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_SYNC)
+                .open(device)
+                .map_err(|e| format!("{device} açılamadı: {e}"))?;
+            ensure_fd_is_block_device(&file, device)?;
+            used_direct = false;
+            continue;
+        }
+        return Err(format!("Ham sektör yazma hatası (ofset {offset}): {err}"));
+    }
+    let _ = file.sync_data();
+    let write_ms = t_write.elapsed().as_secs_f64() * 1000.0;
+
+    // Flush Linux block buffer cache (best-effort) so read-back genuinely exercises media.
+    unsafe {
+        let _ = libc::ioctl(file.as_raw_fd(), BLKFLSBUF as _);
+    }
+
+    // Read-back verification.
+    let t_read = Instant::now();
+    let mut read_total = 0usize;
+    let mut read_err: Option<String> = None;
+    while read_total < len {
+        let rc = unsafe {
+            libc::pread(
+                file.as_raw_fd(),
+                rslice[read_total..].as_mut_ptr().cast::<libc::c_void>(),
+                len - read_total,
+                raw_offset + read_total as libc::off_t,
+            )
+        };
+        if rc > 0 {
+            read_total += rc as usize;
+            continue;
+        }
+        if rc == 0 {
+            read_err = Some("Geri okuma beklenmeden EOF döndü.".into());
+            break;
+        }
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EINTR) {
+            continue;
+        }
+        read_err = Some(err.to_string());
+        break;
+    }
+    let read_ms = t_read.elapsed().as_secs_f64() * 1000.0;
+    let read_ok = read_err.is_none() && read_total == len;
+    let data_match = read_ok && rslice == wslice;
+    let limit = if verify_limit_ms.is_finite() && verify_limit_ms > 0.0 {
+        verify_limit_ms
+    } else {
+        80.0
+    };
+    let verified = data_match && read_ms <= limit;
+
+    Ok(json!({
+        "remapped": true,
+        "verified": verified,
+        "read_ok": read_ok,
+        "data_match": data_match,
+        "read_error": read_err,
+        "write_ms": write_ms,
+        "read_ms": read_ms,
+        "verify_limit_ms": limit,
+        "bytes_written": written_total,
+        "direct_io": used_direct,
+    }))
+}
+
+fn mark_ext_bad_blocks(device: &str, block_size: u32, blocks: &[u64]) -> Result<Value, String> {
+    if !is_valid_block_dev_path(device) {
+        return Err("Geçersiz blok aygıtı.".into());
+    }
+    if !matches!(block_size, 1024 | 2048 | 4096) {
+        return Err(format!("Desteklenmeyen ext blok boyutu: {block_size}"));
+    }
+    if blocks.is_empty() || blocks.len() > 65536 {
+        return Err("Bozuk blok listesi 1 ile 65536 arasında olmalıdır.".into());
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .open(device)
+        .map_err(|e| format!("{device} açılamadı: {e}"))?;
+    ensure_fd_is_block_device(&file, device)?;
+    drop(file);
+
+    let size = query_block_device_size(device)?;
+    let overlapping = crate::platform_linux::overlapping_mounts_for_disk_range(device, 0, size)?;
+    if !overlapping.is_empty() {
+        return Err(
+            "ext2/3/4 bozuk blok kaydı (e2fsck -l) için bölümün ayrılmış (unmounted) olması gerekir."
+                .into(),
+        );
+    }
+
+    let e2fsck = find_trusted_binary(&["e2fsck"])
+        .ok_or_else(|| "e2fsck aracı sistemde kurulu değil.".to_string())?;
+    let mut sorted = blocks.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let max_block = size / u64::from(block_size);
+    sorted.retain(|&b| b < max_block);
+    if sorted.is_empty() {
+        return Err("Geçerli bölüm aralığında işaretlenecek blok bulunamadı.".into());
+    }
+
+    let mut tmp = tempfile::Builder::new()
+        .prefix("ssd-sentinel-badblocks-")
+        .suffix(".txt")
+        .tempfile()
+        .map_err(|e| format!("Geçici badblocks listesi oluşturulamadı: {e}"))?;
+    for b in &sorted {
+        writeln!(tmp, "{b}").map_err(|e| e.to_string())?;
+    }
+    tmp.flush().map_err(|e| e.to_string())?;
+    let list_path = tmp.path().to_string_lossy().into_owned();
+
+    // `-l` appends bad blocks to the ext bad-block inode without clearing existing entries.
+    let out = Command::new(e2fsck)
+        .args(["-p", "-l", &list_path, device])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("e2fsck çalıştırılamadı: {e}"))?;
+    let code = out.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    // e2fsck exit code 0 = clean, 1 = filesystem errors corrected (normal after -l).
+    let ok = matches!(code, 0 | 1);
+    Ok(json!({
+        "ok": ok,
+        "exit_code": code,
+        "marked_blocks": sorted.len(),
+        "output": format!("{stdout}\n{stderr}").trim().chars().take(1800).collect::<String>()
     }))
 }
 
@@ -883,6 +1149,17 @@ pub fn execute_op_local(op: HelperOp) -> Result<Value, String> {
             direct,
             include_data,
         } => read_raw_device_chunk(&device, offset, len, direct, include_data),
+        HelperOp::RawDeviceRemapSector {
+            device,
+            offset,
+            len,
+            verify_limit_ms,
+        } => remap_raw_device_sector(&device, offset, len, verify_limit_ms),
+        HelperOp::ExtBadBlocksMark {
+            device,
+            block_size,
+            blocks,
+        } => mark_ext_bad_blocks(&device, block_size, &blocks),
         HelperOp::FsCheckReadOnly { device, fstype } => {
             if !is_valid_block_dev_path(&device) {
                 return Err("Geçersiz blok aygıtı.".into());
@@ -891,6 +1168,62 @@ pub fn execute_op_local(op: HelperOp) -> Result<Value, String> {
                 return Err(format!("{device} bir blok aygıtı değil."));
             }
             let fs = fstype.to_ascii_lowercase();
+            if matches!(fs.as_str(), "ntfs" | "ntfs3" | "fuseblk") {
+                let mut logs = Vec::new();
+                let mut dirty = false;
+                let mut ok = true;
+                let mut exit_code = 0i32;
+                if let Some(ntfsinfo) = find_trusted_binary(&["ntfsinfo"]) {
+                    if let Ok(out) = Command::new(ntfsinfo)
+                        .args(["-m", &device])
+                        .stdin(Stdio::null())
+                        .output()
+                    {
+                        let combined = format!(
+                            "{}\n{}",
+                            String::from_utf8_lossy(&out.stdout),
+                            String::from_utf8_lossy(&out.stderr)
+                        );
+                        if !out.status.success()
+                            || combined.contains("Volume is scheduled for check")
+                            || combined.contains("DIRTY")
+                        {
+                            dirty = true;
+                            ok = false;
+                            exit_code = out.status.code().unwrap_or(1);
+                        }
+                        logs.push(combined.trim().chars().take(900).collect::<String>());
+                    }
+                }
+                if let Some(ntfsfix) = find_trusted_binary(&["ntfsfix"]) {
+                    let out = Command::new(ntfsfix)
+                        .args(["-n", &device])
+                        .stdin(Stdio::null())
+                        .output()
+                        .map_err(|e| format!("ntfsfix çalıştırılamadı: {e}"))?;
+                    if !out.status.success() {
+                        ok = false;
+                        exit_code = out.status.code().unwrap_or(1);
+                    }
+                    let combined = format!(
+                        "{}\n{}",
+                        String::from_utf8_lossy(&out.stdout),
+                        String::from_utf8_lossy(&out.stderr)
+                    );
+                    logs.push(combined.trim().chars().take(900).collect::<String>());
+                } else if logs.is_empty() {
+                    return Ok(json!({
+                        "status": "skipped",
+                        "message": "NTFS salt-okunur kontrolü için ntfs-3g (ntfsfix/ntfsinfo) kurulu değil."
+                    }));
+                }
+                return Ok(json!({
+                    "status": if ok { "ok" } else { "warning" },
+                    "dirty": dirty,
+                    "exit_code": exit_code,
+                    "output": logs.join("\n---\n").chars().take(1800).collect::<String>()
+                }));
+            }
             let (bin, args): (&str, Vec<&str>) = match fs.as_str() {
                 "ext4" | "ext3" | "ext2" => ("e2fsck", vec!["-n", "-f", &device]),
                 "xfs" => ("xfs_repair", vec!["-n", &device]),
@@ -1033,5 +1366,17 @@ mod tests {
         assert_eq!(smartctl_exit_status(Some(4)), 4);
         assert_eq!(smartctl_exit_status(Some(-1)), 255);
         assert_eq!(smartctl_exit_status(None), 255);
+    }
+
+    #[test]
+    fn remap_raw_device_sector_enforces_alignment_bounds_and_path_allowlist() {
+        assert!(remap_raw_device_sector("/dev/mem", 0, 4096, 80.0).is_err());
+        assert!(remap_raw_device_sector("/dev/sda", 512, 4096, 80.0).is_err());
+        assert!(remap_raw_device_sector("/dev/sda", 0, 512, 80.0).is_err());
+        assert!(remap_raw_device_sector("/dev/sda", 0, 2 * 1024 * 1024, 80.0).is_err());
+        let overflow = remap_raw_device_sector("/dev/sda", u64::MAX - 4095, 4096, 80.0);
+        assert!(overflow.is_err());
+        assert!(mark_ext_bad_blocks("/dev/sda1", 512, &[1]).is_err());
+        assert!(mark_ext_bad_blocks("/dev/sda1", 4096, &[]).is_err());
     }
 }

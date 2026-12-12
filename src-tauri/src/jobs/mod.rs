@@ -633,12 +633,23 @@ pub fn run(core: &Core, request: &JobRequest, disk: &Disk) {
     let result = (|| {
         cancelled(core)?;
         let mode = request.options["mode"].as_str().unwrap_or("");
-        let needed = if request.kind == "benchmark"
+        let is_linux_raw_surface = cfg!(target_os = "linux")
+            && request.kind == "surface"
+            && matches!(
+                mode,
+                "physical_scan" | "magnetic_refresh" | "bad_zone_isolate"
+            )
+            && request.letter == disk.device
+            && request.letter.starts_with("/dev/");
+        let needed = if is_linux_raw_surface {
+            0
+        } else if request.kind == "benchmark"
             || (request.kind == "surface"
                 && matches!(
                     mode,
                     "data_refresh" | "magnetic_refresh" | "bad_zone_isolate"
-                )) {
+                ))
+        {
             request.options["size_mib"].as_u64().unwrap_or(0) * 1024 * 1024
         } else {
             0
@@ -1246,6 +1257,26 @@ mod tests {
         assert!(validate_options(
             "surface",
             &json!({"mode":"physical_scan","size_mib":"auto","extra":true})
+        )
+        .is_err());
+        assert!(validate_options(
+            "surface",
+            &json!({"mode":"physical_scan","size_mib":"auto","start_lba":1000,"end_lba":5000})
+        )
+        .is_ok());
+        assert!(validate_options(
+            "surface",
+            &json!({"mode":"physical_scan","size_mib":"auto","start_lba":5000,"end_lba":1000})
+        )
+        .is_err());
+        assert!(validate_options(
+            "surface",
+            &json!({"mode":"magnetic_refresh","size_mib":"auto","allow_raw_remap":true})
+        )
+        .is_ok());
+        assert!(validate_options(
+            "surface",
+            &json!({"mode":"magnetic_refresh","size_mib":"auto","allow_raw_remap":"yes"})
         )
         .is_err());
         assert!(validate_options("defrag", &json!({"mode":"analyze","resume":true})).is_err());

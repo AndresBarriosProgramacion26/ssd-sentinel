@@ -114,7 +114,7 @@ pub(super) fn load_latest_full_scan(core: &Core, disk_id: &str) -> Result<ScanMa
         let rs = &j["repair_summary"];
         if j["options"]["mode"] == "physical_scan"
             && j["status"] == "completed"
-            && rs["full_surface"] == true
+            && (rs["full_surface"] == true || rs["range_scan"] == true)
         {
             let targets: Vec<Target> =
                 serde_json::from_value(rs["targets"].clone()).unwrap_or_default();
