@@ -22,7 +22,7 @@ import {
 } from "../src/views/helpers.ts";
 import { historyView } from "../src/views/history.ts";
 import { describeOptimization, optimizeApiFor, renderDryRunBox, safeImageDataUrl } from "../src/views/modals.ts";
-import { optimizeView } from "../src/views/optimize.ts";
+import { autopilotHero, optimizeView } from "../src/views/optimize.ts";
 import { overviewView } from "../src/views/overview.ts";
 import { performanceView } from "../src/views/performance.ts";
 import { activeRecoveryTab, recoveryAppsPanel, recoveryScanDetails } from "../src/views/recovery.ts";
@@ -868,5 +868,152 @@ test("describeOptimization formats Windows drive letters and POSIX mount targets
     assert.ok(posixBody.includes("/mnt/data"), `${act} missing /mnt/data in ${posixBody}`);
     assert.ok(!posixBody.includes("/mnt/data:"), `${act} leaked trailing colon in ${posixBody}`);
   }
+  setLang("tr");
+});
+
+test("autopilotHero and optimizeView render SSD/HDD controls, warnings, bounds, and write-lock guards", () => {
+  setLang("en");
+  const ssd = sampleDisk();
+  ssd.bus_link = { current: "PCIe 3.0 x2", max: "PCIe 4.0 x4", ceiling_mb_s: 1750, bottleneck: true };
+  ssd.optimization = {
+    aligned_4k: false,
+    misaligned_partitions: 2,
+    over_provisioning_percent: 2.5,
+    unallocated_bytes: 0,
+    write_cache: { enabled: false, changeable: true },
+  };
+
+  const autoJob: Job = {
+    id: "auto-1",
+    kind: "autopilot",
+    disk_id: ssd.id,
+    model: ssd.model,
+    letter: "C",
+    started_at: "2026-12-10T10:00:00Z",
+    status: "completed",
+    progress: 100,
+    phase: "Tamamlandı",
+    blocks: [],
+    damaged_files: [],
+    repair_summary: {
+      steps: [
+        "Windows TRIM etkinleştirildi.",
+        "Güvenlik uyarısı: HDD birleştirme (defrag /O) atlandı (SMART #197 bekleyen sektör).",
+      ],
+    },
+  };
+
+  const heroLocked = autopilotHero({
+    d: ssd,
+    state: sampleState({ read_only_guard: true }),
+    letter: "C",
+    lastAuto: autoJob,
+    pending: false,
+  });
+  assert.ok(heroLocked.includes("Apply SSD Endurance &amp; Policy Profile") || heroLocked.includes("Apply SSD Endurance & Policy Profile"));
+  assert.ok(heroLocked.includes("Read-Only Guard active"));
+  assert.ok(heroLocked.includes('class="step-advisory"'));
+
+  const ssdHtml = optimizeView({
+    d: ssd,
+    state: sampleState({
+      optimizations: [
+        {
+          key: "ntfs_trim:system",
+          target: "system",
+          title: "Windows TRIM",
+          previous_value: "0",
+          applied_value: "1",
+          updated_at: "2026-12-10T10:00:00Z",
+        },
+        {
+          key: `op:${ssd.id}:C`,
+          target: `${ssd.id}:C`,
+          title: "Over-Provisioning",
+          previous_value: "500000000000",
+          applied_value: "465000000000",
+          updated_at: "2026-12-10T10:05:00Z",
+        },
+      ],
+      windows: {
+        system_tuning: {
+          ntfs_trim_enabled: true,
+          defrag_service: "manual",
+          pcie_aspm: 0,
+          hibernate_enabled: false,
+          long_paths_enabled: false,
+          ntfs_8dot3_creation: 1,
+        },
+      },
+    }),
+    letter: "C",
+    pending: false,
+    lastAuto: autoJob,
+    activeDefrag: null,
+    opBounds: {
+      disk_id: ssd.id,
+      letter: "C",
+      size_min: 100_000_000_000,
+      size_max: 500_000_000_000,
+      current_size: 480_000_000_000,
+      free_bytes: 200_000_000_000,
+    },
+    tierAnalysis: null,
+    tierAnalyzing: false,
+    tierTransferring: false,
+    tierMoves: [],
+    activeTierJob: null,
+    devAnalysis: null,
+    devScanning: false,
+    devCleaning: false,
+    devCustomRoot: "",
+    devFilter: "all",
+  });
+  assert.ok(ssdHtml.includes("Bottleneck"));
+  assert.ok(ssdHtml.includes("2 misaligned"));
+  assert.ok(ssdHtml.includes("Disabled (260 cap)"));
+  assert.ok(ssdHtml.includes("op-bounds"));
+  assert.ok(ssdHtml.includes("Previous size stored"));
+  assert.ok(!ssdHtml.includes("Classic HDD Defrag"));
+
+  const hdd = { ...sampleDisk(), id: "hdd-1", type: "HDD" };
+  const hddDefrag: Job = {
+    id: "defrag-1",
+    kind: "defrag",
+    disk_id: hdd.id,
+    model: hdd.model,
+    letter: "C",
+    started_at: "2026-12-10T10:00:00Z",
+    status: "completed",
+    progress: 100,
+    phase: "Tamamlandı",
+    blocks: [],
+    damaged_files: [],
+    repair_summary: { output: "Total fragmented <space>" },
+  };
+  const hddHtml = optimizeView({
+    d: hdd,
+    state: sampleState({ disks: [hdd], read_only_guard: true }),
+    letter: "C",
+    pending: false,
+    lastAuto: null,
+    activeDefrag: hddDefrag,
+    opBounds: null,
+    tierAnalysis: null,
+    tierAnalyzing: false,
+    tierTransferring: false,
+    tierMoves: [],
+    activeTierJob: null,
+    devAnalysis: null,
+    devScanning: false,
+    devCleaning: false,
+    devCustomRoot: "",
+    devFilter: "all",
+  });
+  assert.ok(hddHtml.includes("Apply HDD Policy Profile"));
+  assert.ok(hddHtml.includes("N/A on HDD"));
+  assert.ok(hddHtml.includes("Classic HDD Defrag"));
+  assert.ok(hddHtml.includes("APM 254 (Max Perf)"));
+  assert.ok(hddHtml.includes("Total fragmented &lt;space&gt;"));
   setLang("tr");
 });
