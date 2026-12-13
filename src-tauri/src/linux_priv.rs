@@ -1283,6 +1283,31 @@ pub fn execute_op_local(op: HelperOp) -> Result<Value, String> {
     }
 }
 
+const MAX_HELPER_LINE_BYTES: usize = 2 * 1024 * 1024;
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    out: &mut String,
+    max_bytes: usize,
+) -> std::io::Result<Option<usize>> {
+    use std::io::Read as _;
+    out.clear();
+    let limit = u64::try_from(max_bytes)
+        .unwrap_or(u64::MAX)
+        .saturating_add(1);
+    let n = reader.by_ref().take(limit).read_line(out)?;
+    if n == 0 {
+        return Ok(None);
+    }
+    if n > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Helper request exceeds maximum line size.",
+        ));
+    }
+    Ok(Some(n))
+}
+
 /// Main loop for `ssd-sentinel --privileged-helper` invoked via `pkexec`.
 pub fn run_helper_stdio() -> i32 {
     if !is_root() {
@@ -1295,10 +1320,9 @@ pub fn run_helper_stdio() -> i32 {
     let mut reader = BufReader::new(stdin.lock());
     let mut line = String::new();
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {
+        match read_bounded_line(&mut reader, &mut line, MAX_HELPER_LINE_BYTES) {
+            Ok(None) => break,
+            Ok(Some(_)) => {
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
                     continue;
@@ -1329,6 +1353,19 @@ pub fn run_helper_stdio() -> i32 {
                     let _ = writeln!(out, "{json_line}");
                     let _ = out.flush();
                 }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                let resp = HelperResponse {
+                    id: 0,
+                    ok: false,
+                    data: Value::Null,
+                    error: Some(e.to_string()),
+                };
+                if let Ok(json_line) = serde_json::to_string(&resp) {
+                    let _ = writeln!(out, "{json_line}");
+                    let _ = out.flush();
+                }
+                break;
             }
             Err(_) => break,
         }
@@ -1390,5 +1427,26 @@ mod tests {
             err.contains("off64_t") || err.contains("range"),
             "err: {err}"
         );
+    }
+
+    #[test]
+    fn read_bounded_line_accepts_within_limit_and_rejects_oversized() {
+        let mut cursor = std::io::Cursor::new(b"hello\nworld".as_slice());
+        let mut line = String::new();
+        assert_eq!(
+            read_bounded_line(&mut cursor, &mut line, 16).unwrap(),
+            Some(6)
+        );
+        assert_eq!(line, "hello\n");
+        assert_eq!(
+            read_bounded_line(&mut cursor, &mut line, 16).unwrap(),
+            Some(5)
+        );
+        assert_eq!(line, "world");
+        assert_eq!(read_bounded_line(&mut cursor, &mut line, 16).unwrap(), None);
+
+        let mut big = std::io::Cursor::new(vec![b'a'; 64]);
+        let err = read_bounded_line(&mut big, &mut line, 32).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
     }
 }
