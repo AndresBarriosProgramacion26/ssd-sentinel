@@ -7,11 +7,13 @@ import {
   chart,
   clampPercent,
   date,
+  deepRecoveryEstimateFor,
   disabledReasonFor,
   durationText,
   fmt,
   fmtBytes,
   fmtVolume,
+  fullScanEstimate,
   jobHistory,
   jobProgress,
   optBtn,
@@ -1490,5 +1492,62 @@ test("smartTierCard and devWorkspaceCard render companion pairing, candidates, m
   assert.ok(devStaleHtml.includes("Compact VHDX"));
   assert.ok(devStaleHtml.includes("Dev Drive Ready (ReFS)"));
   assert.ok(devStaleHtml.includes("C:\\custom"));
+  setLang("tr");
+});
+
+test("fullScanEstimate, deepRecoveryEstimateFor, chart, and jobHistory handle edge cases", () => {
+  setLang("en");
+  const nvme = sampleDisk();
+  assert.ok(fullScanEstimate(nvme).includes("Read-only; stop anytime."));
+
+  const unknownCap = {
+    ...nvme,
+    metrics: { ...nvme.metrics, capacity_bytes: 0 },
+  };
+  assert.equal(fullScanEstimate(unknownCap), "Reads the entire drive sequentially.");
+
+  const hdd = {
+    ...nvme,
+    type: "HDD",
+    interface: "SATA/600",
+    metrics: { ...nvme.metrics, capacity_bytes: 2_000_000_000_000 },
+    volumes: [{ letter: "D", label: "Data", filesystem: "NTFS", size_bytes: 2_000_000_000_000, free_bytes: 1_500_000_000_000 }],
+  };
+  assert.ok(fullScanEstimate(hdd).includes("2 TB"));
+  assert.ok(deepRecoveryEstimateFor(hdd, "D").includes("Scans up to"));
+  assert.equal(
+    deepRecoveryEstimateFor({ ...hdd, volumes: [] }, "D"),
+    "Scans unallocated space for file signatures.",
+  );
+
+  assert.ok(chart([]).includes("No measurements yet"));
+  assert.ok(chart([null, Number.NaN]).includes("No measurements yet"));
+  assert.ok(chart([50]).includes("<circle"));
+  const gapped = chart([10, 20, null, 30, 40], "var(--ok)", "Temp gap");
+  const dataPath = gapped.match(/<path d="([^"]+)" stroke=/)?.[1] ?? "";
+  assert.equal((dataPath.match(/M\d/g) ?? []).length, 2);
+
+  const emptyHist = jobHistory([], "benchmark");
+  assert.ok(emptyHist.includes("Previous benchmarks"));
+  assert.ok(emptyHist.includes("No recorded runs yet."));
+  assert.match(emptyHist, /data-action="export-benchmark"[^>]*disabled/);
+
+  const slcJob: Job = {
+    id: "b1",
+    kind: "benchmark",
+    disk_id: nvme.id,
+    model: nvme.model,
+    letter: "C",
+    started_at: "2026-12-10T10:00:00Z",
+    status: "completed",
+    progress: 100,
+    phase: "Tamamlandı",
+    blocks: [],
+    damaged_files: [],
+    options: { profile: "slc", write_budget_gib: 16, mode: "write" },
+  };
+  const benchHist = jobHistory([slcJob], "benchmark");
+  assert.ok(benchHist.includes("SLC · 16 GiB"));
+  assert.ok(benchHist.includes('data-view-job="b1"'));
   setLang("tr");
 });
