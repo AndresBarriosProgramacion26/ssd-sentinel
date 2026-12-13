@@ -858,3 +858,15 @@ test("recoveryAppsPanel formats NaN confidence safely and escapes status class",
   assert.ok(!html.includes("<script>alert(4)</script>"));
   setLang("tr");
 });
+
+test("describeOptimization formats Windows drive letters and POSIX mount targets without trailing colons", () => {
+  setLang("en");
+  for (const act of ["apply_op", "reclaim_op", "guard_tail", "expand_tail", "release_quarantine"]) {
+    const [, winBody] = describeOptimization(act, "0:D", "10");
+    assert.ok(winBody.includes("D:"), `${act} missing D: in ${winBody}`);
+    const [, posixBody] = describeOptimization(act, "nvme-1:/mnt/data", "10");
+    assert.ok(posixBody.includes("/mnt/data"), `${act} missing /mnt/data in ${posixBody}`);
+    assert.ok(!posixBody.includes("/mnt/data:"), `${act} leaked trailing colon in ${posixBody}`);
+  }
+  setLang("tr");
+});

@@ -1,6 +1,6 @@
 import { L } from "../i18n.ts";
 import { escape as e } from "../ui.ts";
-import { pill } from "./helpers.ts";
+import { fmtVolume, pill } from "./helpers.ts";
 
 const SAFE_IMAGE_DATA_URL_RE =
   /^data:image\/(?:png|jpeg|jpg|webp|gif|bmp);base64,[A-Za-z0-9+/=\s]+$/i;
@@ -104,44 +104,50 @@ export function describeOptimization(
         `Applies APM level '${value}' to HDD ${target} via smartctl. Level 254 reduces frequent head parking.`,
       ),
     ];
+  function targetVolumeLabel(rawTarget: string): string {
+    const idx = rawTarget.indexOf(":");
+    const raw = idx >= 0 ? rawTarget.slice(idx + 1) : rawTarget;
+    return fmtVolume(raw);
+  }
+  const vol = targetVolumeLabel(target);
   if (action === "apply_op")
     return [
       L(`SSD Over-Provisioning (%${value}) ayrılsın mı?`, `Reserve ${value}% SSD Over-Provisioning?`),
       L(
-        `${target.split(":")[1] ?? ""}: bölümü güvenli miktarda küçültülerek disk sonunda ayrılmamış yedek alan bırakılacak ve TRIM uygulanacak. Küçültme sonrası en az 10 GiB boş alan korunur. Önce güncel yedeğinizi doğrulayın.`,
-        `Safely shrinks volume ${target.split(":")[1] ?? ""}: to leave unallocated spare space and trims it (preserving >=10 GiB free). Verify backups first.`,
+        `${vol} bölümü güvenli miktarda küçültülerek disk sonunda ayrılmamış yedek alan bırakılacak ve TRIM uygulanacak. Küçültme sonrası en az 10 GiB boş alan korunur. Önce güncel yedeğinizi doğrulayın.`,
+        `Safely shrinks volume ${vol} to leave unallocated spare space and trims it (preserving >=10 GiB free). Verify backups first.`,
       ),
     ];
   if (action === "reclaim_op")
     return [
       L("Ayrılmamış OP alanını bölüme geri kat?", "Reclaim Over-Provisioning space?"),
       L(
-        `${target.split(":")[1] ?? ""}: bölümü arkasındaki bitişik ayrılmamış alan kadar genişletilecek.`,
-        `Extends volume ${target.split(":")[1] ?? ""}: back into contiguous unallocated space.`,
+        `${vol} bölümü arkasındaki bitişik ayrılmamış alan kadar genişletilecek.`,
+        `Extends volume ${vol} back into contiguous unallocated space.`,
       ),
     ];
   if (action === "guard_tail")
     return [
       L(`Ölü kuyruk bölgesi (%${value}) bölüm dışına çıkarılsın mı?`, `Trim degraded tail zone (${value}%) out of partition?`),
       L(
-        `${target.split(":")[1] ?? ""}: bölümü sondan %${value} küçültülerek bozuk veya yavaş LBA izleri ayrılmamış koruma alanına bırakılacak. İşlem sonrası en az 10 GiB boş alan korunur ve geri alınabilir.`,
-        `Shrinks volume ${target.split(":")[1] ?? ""}: by ${value}% at the tail so degraded LBAs stay unallocated (preserves >=10 GiB free, reversible).`,
+        `${vol} bölümü sondan %${value} küçültülerek bozuk veya yavaş LBA izleri ayrılmamış koruma alanına bırakılacak. İşlem sonrası en az 10 GiB boş alan korunur ve geri alınabilir.`,
+        `Shrinks volume ${vol} by ${value}% at the tail so degraded LBAs stay unallocated (preserves >=10 GiB free, reversible).`,
       ),
     ];
   if (action === "expand_tail")
     return [
       L("Kırpılan kuyruk alanını bölüme geri kat?", "Reclaim guarded tail space?"),
       L(
-        `${target.split(":")[1] ?? ""}: bölümü arkasındaki koruma alanı kadar yeniden genişletilecek.`,
-        `Extends volume ${target.split(":")[1] ?? ""}: back into guarded trailing space.`,
+        `${vol} bölümü arkasındaki koruma alanı kadar yeniden genişletilecek.`,
+        `Extends volume ${vol} back into guarded trailing space.`,
       ),
     ];
   if (action === "release_quarantine")
     return [
       L("HDD karantina kalkanı kaldırılsın mı?", "Remove HDD quarantine shield?"),
       L(
-        `${target.split(":")[1] ?? ""}: üzerindeki .ssd-sentinel-quarantine koruma dosyaları silinecek ve bu bozuk sektör bölgesi yeniden NTFS boş alanına açılacak.`,
-        `Removes .ssd-sentinel-quarantine marker files on ${target.split(":")[1] ?? ""}: so those clusters become allocatable again.`,
+        `${vol} üzerindeki .ssd-sentinel-quarantine koruma dosyaları silinecek ve bu bozuk sektör bölgesi yeniden NTFS boş alanına açılacak.`,
+        `Removes .ssd-sentinel-quarantine marker files on ${vol} so those clusters become allocatable again.`,
       ),
     ];
   if (action === "long_paths")
