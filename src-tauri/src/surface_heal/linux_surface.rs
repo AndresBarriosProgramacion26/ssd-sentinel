@@ -501,6 +501,31 @@ fn detect_ext_block_size(reader: &mut RawDevReader, part_start: u64) -> Option<u
     matches!(bs, 1024 | 2048 | 4096).then_some(bs)
 }
 
+fn scan_progress_pct(done_bytes: u64, total_scan_bytes: u64) -> u64 {
+    let total = u128::from(total_scan_bytes.max(1));
+    (u128::from(done_bytes).saturating_mul(100) / total).min(99) as u64
+}
+
+fn compute_zone_bounds(
+    range_start: u64,
+    total_scan_bytes: u64,
+    total_zones: usize,
+    index: usize,
+    align: u64,
+) -> (u64, u64) {
+    let zones = total_zones.max(1) as u128;
+    let a = u128::from(align.max(1));
+    let start_rel = ((u128::from(total_scan_bytes) * (index as u128) / zones) / a) * a;
+    let zone_start = range_start.saturating_add(u64::try_from(start_rel).unwrap_or(u64::MAX));
+    let zone_end = if index + 1 >= total_zones {
+        range_start.saturating_add(total_scan_bytes)
+    } else {
+        let end_rel = ((u128::from(total_scan_bytes) * ((index + 1) as u128) / zones) / a) * a;
+        range_start.saturating_add(u64::try_from(end_rel).unwrap_or(u64::MAX))
+    };
+    (zone_start, zone_end)
+}
+
 pub fn run_physical_scan(
     core: &Core,
     request: &JobRequest,
@@ -620,7 +645,7 @@ pub fn run_physical_scan(
         let mut job = lock(&core.job);
         job["read_bytes"] = json!(done_bytes);
         job["completed"] = json!(start_zone);
-        job["progress"] = json!((done_bytes * 100 / total_scan_bytes.max(1)).min(99));
+        job["progress"] = json!(scan_progress_pct(done_bytes, total_scan_bytes));
         job["summary"] = json!({
             "tested_blocks": cp.blocks.len(),
             "bad_blocks": cp.blocks.iter().filter(|b| b["status"] == "bad").count(),
@@ -712,13 +737,8 @@ pub fn run_physical_scan(
             thermal_pauses,
             lat_base: lat_base.clone(),
         };
-        let zone_start =
-            range_start + (total_scan_bytes / total_zones as u64 * i as u64) / align * align;
-        let zone_end = if i + 1 == total_zones {
-            range_end
-        } else {
-            range_start + (total_scan_bytes / total_zones as u64 * (i as u64 + 1)) / align * align
-        };
+        let (zone_start, zone_end) =
+            compute_zone_bounds(range_start, total_scan_bytes, total_zones, i, align);
         let mut off = zone_start;
         let mut zone_read = 0u64;
         let mut zone_ms_total = 0.0f64;
@@ -883,7 +903,7 @@ pub fn run_physical_scan(
                     ),
                 );
                 let mut job = lock(&core.job);
-                job["progress"] = json!((done_bytes * 100 / total_scan_bytes.max(1)).min(99));
+                job["progress"] = json!(scan_progress_pct(done_bytes, total_scan_bytes));
             }
         }
 
@@ -2093,7 +2113,9 @@ fn run_unmounted_raw_repair(
         for r in &regions {
             if r.dead_zone {
                 let mut p = r.phys_offset;
-                let end = r.phys_offset.saturating_add(r.clusters * cluster);
+                let end = r
+                    .phys_offset
+                    .saturating_add(r.clusters.saturating_mul(cluster));
                 while p < end && all.len() < 65536 {
                     all.push(p);
                     p += 4096;
@@ -2212,7 +2234,7 @@ fn run_unmounted_raw_repair(
             "relocated_files": 0,
             "relocated_bytes": 0,
             "isolated_clusters": isolated_clusters,
-            "isolated_bytes": isolated_clusters * cluster,
+            "isolated_bytes": isolated_clusters.saturating_mul(cluster),
             "data_loss_files": damaged.len(),
             "ntfs_partitions": ntfs_summaries,
             "ext_quarantine": ext_quarantine_logs,
@@ -2252,6 +2274,24 @@ mod tests {
         assert_eq!(byte_span_to_cluster_span(8192, 12288, 4096), (2, 3));
         // Zero-length probe still covers at least 1 cluster.
         assert_eq!(byte_span_to_cluster_span(8192, 0, 4096), (2, 1));
+    }
+
+    #[test]
+    fn zone_bounds_and_progress_arithmetic_avoid_overflow() {
+        assert_eq!(scan_progress_pct(0, 0), 0);
+        assert_eq!(scan_progress_pct(500, 1000), 50);
+        assert_eq!(scan_progress_pct(1000, 1000), 99);
+        assert_eq!(scan_progress_pct(u64::MAX / 2, u64::MAX), 49);
+
+        let (s0, e0) = compute_zone_bounds(0, 200 * 1024 * 1024, 200, 0, 4096);
+        assert_eq!((s0, e0), (0, 1024 * 1024));
+        let (s199, e199) = compute_zone_bounds(0, 200 * 1024 * 1024, 200, 199, 4096);
+        assert_eq!((s199, e199), (199 * 1024 * 1024, 200 * 1024 * 1024));
+
+        // Very large scan span stays 4K-aligned and non-overflowing.
+        let (sl, el) = compute_zone_bounds(4096, u64::MAX / 4, 200, 199, 4096);
+        assert_eq!(sl % 4096, 0);
+        assert_eq!(el, 4096u64.saturating_add(u64::MAX / 4));
     }
 
     #[test]
