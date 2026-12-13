@@ -1048,4 +1048,79 @@ mod tests {
         assert_eq!(translate_stream_offset(&boot, &runs, 100 * 4096), None);
         assert_eq!(translate_stream_offset(&boot, &[(1, u64::MAX)], 0), None);
     }
+
+    #[test]
+    fn ntfs_boot_info_parse_validates_all_geometry_bounds() {
+        let s = [0u8; 512];
+        assert!(NtfsBootInfo::parse(&s[..60], 0, 0).is_none());
+        assert!(NtfsBootInfo::parse(&s, 0, 0).is_none());
+
+        let base_sector = || {
+            let mut b = [0u8; 512];
+            b[3..11].copy_from_slice(b"NTFS    ");
+            b[11..13].copy_from_slice(&512u16.to_le_bytes());
+            b[13] = 8; // 4096B cluster
+            b[40..48].copy_from_slice(&1024u64.to_le_bytes()); // 128 clusters
+            b[48..56].copy_from_slice(&4u64.to_le_bytes());
+            b[64] = (-10i8) as u8; // 1024B MFT record
+            b
+        };
+
+        let ok = NtfsBootInfo::parse(&base_sector(), 4096, 524_288).unwrap();
+        assert_eq!(ok.bytes_per_sector, 512);
+        assert_eq!(ok.cluster_bytes, 4096);
+        assert_eq!(ok.mft_record_size, 1024);
+
+        let mut pos_rec = base_sector();
+        pos_rec[64] = 1;
+        assert_eq!(
+            NtfsBootInfo::parse(&pos_rec, 0, 0).unwrap().mft_record_size,
+            4096
+        );
+        pos_rec[64] = (-12i8) as u8;
+        assert_eq!(
+            NtfsBootInfo::parse(&pos_rec, 0, 0).unwrap().mft_record_size,
+            4096
+        );
+
+        let mut big_spc = base_sector();
+        big_spc[13] = 247; // 2^(256-247) = 512 sectors * 512 = 256 KiB cluster
+        big_spc[40..48].copy_from_slice(&(512u64 * 32).to_le_bytes());
+        assert_eq!(
+            NtfsBootInfo::parse(&big_spc, 0, 0).unwrap().cluster_bytes,
+            256 * 1024
+        );
+
+        let mut bad_bps = base_sector();
+        bad_bps[11..13].copy_from_slice(&1000u16.to_le_bytes());
+        assert!(NtfsBootInfo::parse(&bad_bps, 0, 0).is_none());
+
+        let mut bad_spc0 = base_sector();
+        bad_spc0[13] = 0;
+        assert!(NtfsBootInfo::parse(&bad_spc0, 0, 0).is_none());
+
+        let mut bad_spc_nonpow2 = base_sector();
+        bad_spc_nonpow2[13] = 3;
+        assert!(NtfsBootInfo::parse(&bad_spc_nonpow2, 0, 0).is_none());
+
+        let mut bad_spc_shift = base_sector();
+        bad_spc_shift[13] = 200;
+        assert!(NtfsBootInfo::parse(&bad_spc_shift, 0, 0).is_none());
+
+        let mut too_few_clusters = base_sector();
+        too_few_clusters[40..48].copy_from_slice(&64u64.to_le_bytes());
+        assert!(NtfsBootInfo::parse(&too_few_clusters, 0, 0).is_none());
+
+        let mut bad_mft_lcn = base_sector();
+        bad_mft_lcn[48..56].copy_from_slice(&128u64.to_le_bytes());
+        assert!(NtfsBootInfo::parse(&bad_mft_lcn, 0, 0).is_none());
+
+        let mut bad_rec0 = base_sector();
+        bad_rec0[64] = 0;
+        assert!(NtfsBootInfo::parse(&bad_rec0, 0, 0).is_none());
+
+        let mut bad_rec_shift = base_sector();
+        bad_rec_shift[64] = (-17i8) as u8;
+        assert!(NtfsBootInfo::parse(&bad_rec_shift, 0, 0).is_none());
+    }
 }
