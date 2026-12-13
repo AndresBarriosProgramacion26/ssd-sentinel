@@ -272,3 +272,57 @@ pub fn download_verified_asset(
     let resp = agent.get(url).call().map_err(|e| e.to_string())?;
     write_verified_stream(resp.into_body().into_reader(), dest, expected_sha256)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cmp::Ordering;
+
+    #[test]
+    fn cmp_prerelease_follows_semver_numeric_alpha_and_length_rules() {
+        assert_eq!(cmp_prerelease("alpha", "alpha"), Ordering::Equal);
+        assert_eq!(cmp_prerelease("beta.2", "beta.10"), Ordering::Less);
+        assert_eq!(cmp_prerelease("beta.10", "beta.2"), Ordering::Greater);
+        assert_eq!(cmp_prerelease("1", "alpha"), Ordering::Less);
+        assert_eq!(cmp_prerelease("alpha", "1"), Ordering::Greater);
+        assert_eq!(cmp_prerelease("alpha", "alpha.1"), Ordering::Less);
+        assert_eq!(cmp_prerelease("alpha.1", "alpha"), Ordering::Greater);
+    }
+
+    #[test]
+    fn linux_asset_filters_match_packages_and_architectures() {
+        for valid in [
+            "ssd-sentinel_1.12.1_amd64.appimage",
+            "ssd-sentinel_1.12.1_amd64.deb",
+            "ssd-sentinel-1.12.1-1.x86_64.rpm",
+            "ssd-sentinel-1.12.1-linux-x86_64.tar.gz",
+        ] {
+            assert!(is_linux_asset_name(valid), "{valid}");
+        }
+        for invalid in [
+            "ssd-sentinel-1.12.1.exe",
+            "ssd-sentinel-1.12.1.msi",
+            "ssd-sentinel-1.12.1.dmg",
+            "ssd-sentinel_1.12.1_amd64.deb.sha256",
+            "other-app_1.0.deb",
+        ] {
+            assert!(!is_linux_asset_name(invalid), "{invalid}");
+        }
+
+        assert!(asset_matches_arch("ssd-sentinel-amd64.deb", "x86_64"));
+        assert!(asset_matches_arch("ssd-sentinel-x64.tar.gz", "x86_64"));
+        assert!(!asset_has_other_arch("ssd-sentinel-x86_64.rpm", "x86_64"));
+        assert!(asset_has_other_arch("ssd-sentinel-arm64.deb", "x86_64"));
+
+        assert!(asset_matches_arch("ssd-sentinel-arm64.deb", "aarch64"));
+        assert!(!asset_has_other_arch("ssd-sentinel-aarch64.rpm", "aarch64"));
+        assert!(asset_has_other_arch("ssd-sentinel-amd64.deb", "aarch64"));
+    }
+
+    #[test]
+    fn verify_downloaded_sha256_errors_on_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("does-not-exist.bin");
+        assert!(verify_downloaded_sha256(&missing, &"a".repeat(64)).is_err());
+    }
+}
