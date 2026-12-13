@@ -14,7 +14,7 @@ use std::time::Duration;
 
 mod helpers;
 mod types;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 pub(crate) use helpers::user_start_entry;
 #[cfg(target_os = "linux")]
 use helpers::{linux_block_name, query_linux_bounds, set_autostart_xdg};
