@@ -205,3 +205,43 @@ pub(super) fn modified_of(path: &Path) -> Option<SystemTime> {
         .ok()
         .and_then(|m| m.modified().ok())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_key_sha16_fmt_gib_and_days_since_cover_edge_cases() {
+        let h1 = sha16("ssd-sentinel");
+        assert_eq!(h1.len(), 16);
+        assert_eq!(h1, sha16("ssd-sentinel"));
+        assert!(h1
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+
+        assert_eq!(path_key(r"\\?\C:/Dev/Proj///"), "c:\\dev\\proj");
+        assert_eq!(fmt_gib(GIB + GIB / 2, true), "1,5 GiB");
+        assert_eq!(fmt_gib(GIB + GIB / 2, false), "1.5 GiB");
+
+        assert_eq!(
+            file_name_lower(Path::new("/tmp/MixedCase.RS")),
+            "mixedcase.rs"
+        );
+        assert_eq!(file_name_lower(Path::new("/")), "");
+
+        let future = SystemTime::now() + Duration::from_secs(3600);
+        assert_eq!(days_since(future), 0);
+    }
+
+    #[test]
+    fn budget_guards_duration_max_and_exhausts_on_zero() {
+        let mut max_budget = Budget::new(Duration::MAX);
+        assert!(max_budget.tick_dir());
+        assert!(max_budget.tick_entry());
+        assert!(!max_budget.exhausted);
+
+        let mut zero_budget = Budget::new(Duration::ZERO);
+        assert!(!zero_budget.tick_dir());
+        assert!(zero_budget.exhausted);
+    }
+}
