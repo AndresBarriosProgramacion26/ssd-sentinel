@@ -2,11 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   resolveLangFromLocale,
+  translateAlert,
+  translateAppCategory,
+  translateAppSource,
   translateDiagnosis,
   translateDiskType,
   translateForecast,
+  translateHealthExplanation,
   translatePinpointLabel,
+  translateSmartField,
   translateTierAnalysis,
+  translateUpdateMessage,
 } from "../src/i18n.ts";
 
 const TURKISH = /[çğıöşüÇĞİÖŞÜ]/;
@@ -180,4 +186,99 @@ test("translateForecast and translateTierAnalysis produce clean English across r
     noTurkish(hddRes.summary);
     assert.ok(hddRes.reasons.get("g1")?.startsWith("Actively used today"));
   }
+});
+
+test("translateAlert, translateSmartField, and translateHealthExplanation handle all codes and fallbacks", () => {
+  for (const code of [
+    "critical",
+    "unknown-health",
+    "low-health",
+    "temperature",
+    "sata-link-bottleneck",
+    "pcie-link-bottleneck",
+    "alignment-4k",
+    "media_errors",
+    "num_err_log_entries",
+    "space-D",
+    "ata-5",
+  ]) {
+    const alert = { code, title: "TR başlık", detail: "TR detay" };
+    const en = translateAlert(alert, "en");
+    assert.notEqual(en.title, "TR başlık", `Expected ${code} title translation`);
+    noTurkish(en.title);
+    noTurkish(en.detail);
+    assert.deepEqual(translateAlert(alert, "tr"), { title: "TR başlık", detail: "TR detay" });
+  }
+  const customAlert = { code: "custom-code", title: "Custom title", detail: "Custom detail" };
+  assert.deepEqual(translateAlert(customAlert, "en"), { title: "Custom title", detail: "Custom detail" });
+
+  const ata5 = translateSmartField(
+    { id: "5", name: "TR ad", original: "Reallocated_Sector_Ct", description: "TR açıklama" },
+    "en",
+  );
+  assert.equal(ata5.name, "Reallocated Sectors Count");
+  noTurkish(ata5.description);
+
+  const nvmeErr = translateSmartField(
+    { id: "media_errors", name: "Medya Hataları", original: "", description: "TR açıklama" },
+    "en",
+  );
+  noTurkish(nvmeErr.name);
+  noTurkish(nvmeErr.description);
+
+  const unknownNum = translateSmartField(
+    { id: "250", name: "TR 250", original: "Vendor_Attr_250", description: "TR desc" },
+    "en",
+  );
+  assert.equal(unknownNum.name, "Vendor_Attr_250");
+  assert.ok(unknownNum.description.includes("Vendor-specific SMART attribute"));
+
+  const unknownNvme = translateSmartField(
+    { id: "vendor_hex", name: "TR hex", original: "", description: "TR desc" },
+    "en",
+  );
+  assert.ok(unknownNvme.description.includes("NVMe/vendor field"));
+  assert.equal(
+    translateSmartField(
+      { id: "5", name: "TR ad", original: "Reallocated", description: "TR" },
+      "tr",
+    ).name,
+    "TR ad",
+  );
+
+  for (const disk of [
+    { read_incomplete: true, health: { percent: 80, status: "warning", method: "hdd-strict-estimate", explanation: "TR" } },
+    { health: { percent: 91, status: "ok", method: "nvme-remaining-endurance", explanation: "TR" } },
+    { health: { percent: null, status: "critical", method: "nvme-remaining-endurance", explanation: "TR" } },
+    { health: { percent: 85, status: "warning", method: "hdd-strict-estimate", explanation: "TR" } },
+    { health: { percent: 85, status: "warning", method: "hdd-generic-core-estimate", explanation: "TR" } },
+    { health: { percent: 75, status: "ok", method: "sata-ssd-wear-indicator", explanation: "TR" } },
+    { health: { percent: null, status: "unknown", method: "unknown", explanation: "TR" } },
+  ]) {
+    const enExp = translateHealthExplanation(disk, "en");
+    noTurkish(enExp);
+    assert.equal(translateHealthExplanation(disk, "tr"), "TR");
+  }
+});
+
+test("translateUpdateMessage, translateAppCategory, and translateAppSource translate all status paths", () => {
+  assert.equal(
+    translateUpdateMessage({ status: "unconfigured", message: "TR", message_en: "Direct EN" }, "en"),
+    "Direct EN",
+  );
+  assert.equal(
+    translateUpdateMessage({ status: "unconfigured", message: "TR" }, "tr"),
+    "TR",
+  );
+  for (const status of ["unconfigured", "no_release", "update_available", "up_to_date"]) {
+    const en = translateUpdateMessage({ status, latest: "2.0.0", message: "TR" }, "en");
+    noTurkish(en);
+    assert.notEqual(en, "TR");
+  }
+  assert.equal(translateUpdateMessage({ status: "other", message: "Fallback EN" }, "en"), "Fallback EN");
+
+  assert.equal(translateAppCategory("  ", "tr"), "Uygulama");
+  assert.equal(translateAppCategory("  ", "en"), "App");
+  assert.equal(translateAppCategory("Oyun", "en"), "Game");
+  noTurkish(translateAppSource("VSS Gölge Kopya", "en"));
 });
