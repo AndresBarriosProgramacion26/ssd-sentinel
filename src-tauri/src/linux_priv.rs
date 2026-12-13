@@ -1473,4 +1473,44 @@ mod tests {
         .unwrap_err();
         assert!(hdparm_err.contains("Invalid APM level 0"), "{hdparm_err}");
     }
+
+    #[test]
+    fn hex_codecs_and_allowlist_validators_cover_edge_cases() {
+        assert_eq!(encode_hex(&[]), "");
+        assert_eq!(encode_hex(&[0x00, 0xAB, 0xFF]), "00abff");
+        assert_eq!(decode_hex("").unwrap(), Vec::<u8>::new());
+        assert_eq!(decode_hex("00ABff").unwrap(), vec![0x00, 0xAB, 0xFF]);
+        assert!(decode_hex("abc").is_err());
+        assert!(decode_hex("zz").is_err());
+        assert!(decode_hex("ş").is_err());
+
+        assert!(is_valid_block_dev_path("/dev/nvme0n1"));
+        assert!(is_valid_block_dev_path("/dev/disk/by-id/nvme-eui.001122"));
+        assert!(!is_valid_block_dev_path("/dev/mem"));
+        assert!(!is_valid_block_dev_path("/dev/tty0"));
+        assert!(!is_valid_block_dev_path("/dev/sda/../mem"));
+        assert!(!is_valid_block_dev_path("/dev/sda\0"));
+        assert!(!is_valid_block_dev_path(&format!(
+            "/dev/{}",
+            "a".repeat(130)
+        )));
+
+        assert!(validate_writable_sysfs_path("/sys/module/pcie_aspm/parameters/policy").is_ok());
+        assert!(validate_writable_sysfs_path("/proc/sys/vm/swappiness").is_ok());
+        assert!(validate_writable_sysfs_path("/sys/block/nvme0n1/queue/scheduler").is_ok());
+        assert!(validate_writable_sysfs_path("/sys/block/sda/device/delete").is_err());
+        assert!(validate_writable_sysfs_path("/sys/block/../kernel/foo").is_err());
+
+        assert_eq!(
+            validate_safe_sysfs_value(" mq-deadline ").unwrap(),
+            "mq-deadline"
+        );
+        assert!(validate_safe_sysfs_value("").is_err());
+        assert!(validate_safe_sysfs_value("none;rm").is_err());
+
+        assert!(validate_device_type(&Some("sat,12".into())).is_ok());
+        assert!(validate_device_type(&Some("".into())).is_err());
+        assert!(validate_device_type(&Some("-d".into())).is_err());
+        assert!(validate_device_type(&Some("sat;id".into())).is_err());
+    }
 }
