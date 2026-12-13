@@ -623,4 +623,117 @@ mod tests {
         assert_eq!(regions.len(), 1);
         assert_eq!(regions[0].phys_offset, 98 * MIB);
     }
+
+    #[test]
+    fn target_kind_labels_and_ordering_cover_all_variants() {
+        assert!(TargetKind::SlowArea < TargetKind::WeakSector);
+        assert!(TargetKind::WeakSector < TargetKind::Unreadable);
+
+        assert_eq!(TargetKind::SlowArea.label(), "Yavaş bölge");
+        assert_eq!(TargetKind::WeakSector.label(), "Zayıf sektör");
+        assert_eq!(TargetKind::Unreadable.label(), "Okunamayan sektör");
+        assert_eq!(TargetKind::SlowArea.label_for(true), "Slow region");
+        assert_eq!(TargetKind::WeakSector.label_for(true), "Weak sector");
+        assert_eq!(TargetKind::Unreadable.label_for(true), "Unreadable sector");
+    }
+
+    #[test]
+    fn latency_baseline_ignores_invalid_samples_and_handles_extremes() {
+        let mut b = LatencyBaseline::new();
+        assert_eq!(b.median(), None);
+        assert_eq!(b.count(), 0);
+
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.01, -1.0] {
+            b.push(invalid);
+        }
+        assert_eq!(b.count(), 0);
+        assert_eq!(b.median(), None);
+
+        b.push(0.0);
+        b.push(1e12);
+        assert_eq!(b.count(), 2);
+        assert!(b.median().is_some());
+    }
+
+    #[test]
+    fn dead_zones_decide_and_diagnose_cover_all_branches() {
+        let slow_cluster = vec![
+            t(10 * MIB, TargetKind::SlowArea),
+            t(11 * MIB, TargetKind::SlowArea),
+            t(12 * MIB, TargetKind::SlowArea),
+        ];
+        assert!(dead_zones(&slow_cluster).is_empty());
+
+        let near_zero = vec![
+            t(0, TargetKind::Unreadable),
+            t(4096, TargetKind::Unreadable),
+            t(8192, TargetKind::WeakSector),
+        ];
+        let z0 = dead_zones(&near_zero);
+        assert_eq!(z0, vec![(0, 8192 + 4096 + DEAD_ZONE_MARGIN)]);
+
+        let gap_split = vec![
+            t(10 * MIB, TargetKind::Unreadable),
+            t(11 * MIB, TargetKind::Unreadable),
+            t(12 * MIB, TargetKind::Unreadable),
+            t(12 * MIB + DEAD_ZONE_GAP + MIB, TargetKind::Unreadable),
+            t(13 * MIB + DEAD_ZONE_GAP + MIB, TargetKind::Unreadable),
+            t(14 * MIB + DEAD_ZONE_GAP + MIB, TargetKind::Unreadable),
+        ];
+        assert_eq!(dead_zones(&gap_split).len(), 2);
+
+        let max_span_split = vec![
+            t(100 * MIB, TargetKind::Unreadable),
+            t(150 * MIB, TargetKind::Unreadable),
+            t(200 * MIB, TargetKind::Unreadable),
+            t(100 * MIB + DEAD_ZONE_MAX + MIB, TargetKind::Unreadable),
+            t(150 * MIB + DEAD_ZONE_MAX + MIB, TargetKind::Unreadable),
+            t(200 * MIB + DEAD_ZONE_MAX + MIB, TargetKind::Unreadable),
+        ];
+        assert_eq!(dead_zones(&max_span_split).len(), 2);
+
+        let heal_reg = Region {
+            lcn: 10,
+            clusters: 1,
+            phys_offset: 40960,
+            kind: TargetKind::WeakSector,
+            dead_zone: false,
+            latency_ms: None,
+        };
+        assert_eq!(decide(&heal_reg, false, false), Action::Relocate);
+        assert_eq!(decide(&heal_reg, true, false), Action::Heal);
+        assert_eq!(decide(&heal_reg, true, true), Action::Isolate);
+        let dz_reg = Region {
+            dead_zone: true,
+            ..heal_reg.clone()
+        };
+        assert_eq!(decide(&dz_reg, true, false), Action::Isolate);
+
+        let healthy = diagnose(&[], true, 0, false);
+        assert_eq!(healthy["verdict"], "healthy");
+        assert_eq!(healthy["score"], 100);
+
+        let attention = diagnose(&[], true, 3, true);
+        assert_eq!(attention["verdict"], "attention");
+        assert_eq!(attention["score"], 85);
+
+        let ssd_slow = diagnose(&[t(MIB, TargetKind::SlowArea)], false, 0, false);
+        assert_eq!(ssd_slow["verdict"], "repairable");
+        assert_eq!(ssd_slow["recommended_mode"], "magnetic_refresh");
+
+        let hdd_dz = diagnose(&near_zero, true, 0, false);
+        assert_eq!(hdd_dz["verdict"], "repairable");
+        assert_eq!(hdd_dz["recommended_mode"], "bad_zone_isolate");
+
+        let hdd_scattered = diagnose(&[t(MIB, TargetKind::WeakSector)], true, 0, false);
+        assert_eq!(hdd_scattered["verdict"], "repairable");
+        assert_eq!(hdd_scattered["recommended_mode"], "magnetic_refresh");
+
+        let heavy: Vec<Target> = (0..501)
+            .map(|i| t(i * 4096, TargetKind::Unreadable))
+            .collect();
+        let failing = diagnose(&heavy, true, 0, false);
+        assert_eq!(failing["verdict"], "failing");
+        assert_eq!(failing["recommended_mode"], "bad_zone_isolate");
+    }
 }
