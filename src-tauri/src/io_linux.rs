@@ -24,7 +24,11 @@ unsafe impl Sync for AlignedBuf {}
 
 impl AlignedBuf {
     fn new(size: usize, fill_random: bool, seed: u64) -> Result<Self, String> {
-        let alloc_size = size.max(4096).div_ceil(4096) * 4096;
+        let alloc_size = size
+            .max(4096)
+            .div_ceil(4096)
+            .checked_mul(4096)
+            .ok_or_else(|| "Aligned buffer size overflow.".to_string())?;
         let layout = Layout::from_size_align(alloc_size, 4096)
             .map_err(|e| format!("4K hizalı bellek düzeni hatası: {e}"))?;
         let ptr = unsafe { alloc_zeroed(layout) };
@@ -124,11 +128,12 @@ fn next_offset(
     block_bytes: u64,
     max_slots: u64,
 ) -> u64 {
+    let slots = max_slots.max(1);
     if random {
-        (rng.next() % max_slots) * block_bytes
+        (rng.next() % slots).saturating_mul(block_bytes)
     } else {
-        let off = *seq_cursor * block_bytes;
-        *seq_cursor = (*seq_cursor + 1) % max_slots;
+        let off = (*seq_cursor % slots).saturating_mul(block_bytes);
+        *seq_cursor = (*seq_cursor + 1) % slots;
         off
     }
 }
@@ -566,4 +571,50 @@ pub fn run(
         "read_bytes": total_read.to_string(),
         "write_bytes": total_write.to_string()
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_offset_wraps_sequential_bounds_and_handles_zero_slots() {
+        let mut rng = XorShift64(0x1234_5678_9abc_def0);
+        let mut cur = 0u64;
+        assert_eq!(next_offset(&mut rng, &mut cur, false, 4096, 3), 0);
+        assert_eq!(next_offset(&mut rng, &mut cur, false, 4096, 3), 4096);
+        assert_eq!(next_offset(&mut rng, &mut cur, false, 4096, 3), 8192);
+        assert_eq!(next_offset(&mut rng, &mut cur, false, 4096, 3), 0);
+
+        // Zero max_slots falls back safely to 1 slot (offset 0) instead of dividing by zero.
+        let mut zero_cur = 5;
+        assert_eq!(next_offset(&mut rng, &mut zero_cur, false, 4096, 0), 0);
+        assert_eq!(next_offset(&mut rng, &mut zero_cur, true, 4096, 0), 0);
+
+        for _ in 0..32 {
+            let off = next_offset(&mut rng, &mut cur, true, 4096, 8);
+            assert!(off < 8 * 4096);
+            assert_eq!(off % 4096, 0);
+        }
+    }
+
+    #[test]
+    fn aligned_buf_and_rng_enforce_alignment_and_overflow_bounds() {
+        assert!(AlignedBuf::new(usize::MAX, false, 1).is_err());
+
+        let zeroed = AlignedBuf::new(512, false, 1).unwrap();
+        assert_eq!((zeroed.as_ptr() as usize) % 4096, 0);
+        assert_eq!(zeroed.layout.size(), 4096);
+        let slice = unsafe { std::slice::from_raw_parts(zeroed.as_ptr(), zeroed.layout.size()) };
+        assert!(slice.iter().all(|&b| b == 0));
+
+        let random = AlignedBuf::new(5000, true, 42).unwrap();
+        assert_eq!((random.as_ptr() as usize) % 4096, 0);
+        assert_eq!(random.layout.size(), 8192);
+        let rslice = unsafe { std::slice::from_raw_parts(random.as_ptr(), random.layout.size()) };
+        assert!(rslice.iter().any(|&b| b != 0));
+
+        let mut rng = XorShift64::new(7);
+        assert_ne!(rng.next(), 0);
+    }
 }
