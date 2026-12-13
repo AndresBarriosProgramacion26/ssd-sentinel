@@ -18,6 +18,7 @@ import {
 } from "../src/views/helpers.ts";
 import { historyView } from "../src/views/history.ts";
 import { describeOptimization, optimizeApiFor, renderDryRunBox, safeImageDataUrl } from "../src/views/modals.ts";
+import { optimizeView } from "../src/views/optimize.ts";
 import { overviewView } from "../src/views/overview.ts";
 import { performanceView } from "../src/views/performance.ts";
 import { activeRecoveryTab, recoveryScanDetails } from "../src/views/recovery.ts";
@@ -623,5 +624,32 @@ test("isPinpointEngine and surfaceView recognize Linux pinpoint repair engines",
   });
   assert.ok(html.includes("pinpoint-summary"));
   assert.ok(html.includes("Pinpoint repair summary"));
+  setLang("tr");
+});
+
+test("optimizeView heading escapes ampersand once without double-escaping", () => {
+  setLang("en");
+  const d = sampleDisk();
+  const html = optimizeView({
+    d,
+    state: sampleState(),
+    letter: "C",
+    pending: false,
+    lastAuto: null,
+    activeDefrag: null,
+    opBounds: null,
+    tierAnalysis: null,
+    tierAnalyzing: false,
+    tierTransferring: false,
+    tierMoves: [],
+    activeTierJob: null,
+    devAnalysis: null,
+    devScanning: false,
+    devCleaning: false,
+    devCustomRoot: "",
+    devFilter: "all",
+  });
+  assert.ok(html.includes("<h1>Storage policies &amp; tiering</h1>"));
+  assert.ok(!html.includes("&amp;amp;"));
   setLang("tr");
 });

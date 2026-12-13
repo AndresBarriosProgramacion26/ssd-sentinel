@@ -175,7 +175,7 @@ export function optimizeView({
     label = L("Hedef bölüm", "Target volume"),
   ) => volumeSelectFor(d, letter, id, label);
 
-  return `${heading(d, L("1 · OPTİMİZASYON & POLİTİKA", "1 · STORAGE POLICIES", lang), L("Depolama politikaları ve katmanlama", "Storage policies &amp; tiering", lang), L("Güvenli donanım/NTFS politikaları disk türüne göre otomatik seçilir; her değişiklik SQLite kaydından geri alınabilir.", "Safe hardware and NTFS policies are selected per drive class; every change is logged in SQLite for rollback.", lang), "", state?.updated_at)}
+  return `${heading(d, L("1 · OPTİMİZASYON & POLİTİKA", "1 · STORAGE POLICIES", lang), L("Depolama politikaları ve katmanlama", "Storage policies & tiering", lang), L("Güvenli donanım/NTFS politikaları disk türüne göre otomatik seçilir; her değişiklik SQLite kaydından geri alınabilir.", "Safe hardware and NTFS policies are selected per drive class; every change is logged in SQLite for rollback.", lang), "", state?.updated_at)}
     ${autopilotHero({ d, state, letter, lastAuto, pending })}
     <div class="section-label">${L("Mevcut durum", "Current diagnostics", lang)}</div>
     <section class="opt-diag-grid" aria-label="${L("Darboğaz ve hat analizi", "Bus & alignment diagnostics", lang)}">
