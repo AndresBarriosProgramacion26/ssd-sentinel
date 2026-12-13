@@ -470,4 +470,55 @@ mod tests {
         });
         assert!(is_usable_smart_snapshot(&usable_ata));
     }
+
+    #[test]
+    fn stamp_probe_metadata_cancellation_permission_messages_and_exit_bits() {
+        let missing_dev = stamp_probe_metadata(json!({}), "/dev/sde", "sat");
+        assert_eq!(missing_dev["device"]["name"], "/dev/sde");
+        assert_eq!(missing_dev["device"]["type"], "sat");
+
+        let null_dev = stamp_probe_metadata(json!({ "device": null }), "/dev/sdf", "sntrealtek");
+        assert_eq!(null_dev["device"]["name"], "/dev/sdf");
+        assert_eq!(null_dev["device"]["type"], "sntrealtek");
+
+        let cancelled_err: Result<Value, String> = Err(process::CANCELLED.into());
+        assert!(!should_probe_usb_bridge(true, &cancelled_err));
+
+        let perm_msg = Ok(json!({
+            "smartctl": {
+                "exit_status": 2,
+                "messages": [{ "string": "Open device failed: Permission denied" }]
+            }
+        }));
+        assert!(!should_probe_usb_bridge(true, &perm_msg));
+
+        let scsi_msg = Ok(json!({
+            "smartctl": {
+                "exit_status": 2,
+                "messages": [{ "string": "Read capacity failed: SCSI error" }]
+            }
+        }));
+        assert!(should_probe_usb_bridge(false, &scsi_msg));
+
+        for bad_exit in [1u64, 2, 3] {
+            let snap = json!({
+                "model_name": "External SSD",
+                "smartctl": { "exit_status": bad_exit },
+                "nvme_smart_health_information_log": { "temperature": 35 }
+            });
+            assert!(!is_usable_smart_snapshot(&snap));
+        }
+
+        let clean_status_only = json!({
+            "smartctl": { "exit_status": 0 },
+            "smart_status": { "passed": true }
+        });
+        assert!(is_usable_smart_snapshot(&clean_status_only));
+
+        let exit4_no_model = json!({
+            "smartctl": { "exit_status": 4 },
+            "ata_smart_attributes": { "table": [{ "id": 5 }] }
+        });
+        assert!(!is_usable_smart_snapshot(&exit4_no_model));
+    }
 }
