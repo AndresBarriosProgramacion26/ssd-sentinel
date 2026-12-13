@@ -103,6 +103,7 @@ import {
   pruneCleanedDevArtifact,
   recoveryJobFor,
 } from "./state/selectors";
+import { buildBenchPreset } from "./state/presets";
 import "./style.css";
 import "./recovery.css";
 
@@ -846,32 +847,8 @@ async function run(fn: () => Promise<void>) {
 }
 
 function applyBenchPreset(preset: "quick" | "full") {
-  const d = disk();
-  const isNvme = /nvme/i.test(`${d?.type ?? ""} ${d?.interface ?? ""}`);
   benchPreset = preset;
-  if (preset === "quick") {
-    Object.assign(bench, {
-      profile: "standard",
-      size_mib: 256,
-      repeats: 1,
-      mode: "read",
-      seconds: 5,
-      interval: 0,
-      data: "random",
-      row: "all",
-    });
-  } else {
-    Object.assign(bench, {
-      profile: isNvme ? "nvme" : "standard",
-      size_mib: 1024,
-      repeats: 3,
-      mode: "both",
-      seconds: 10,
-      interval: 0,
-      data: "random",
-      row: "all",
-    });
-  }
+  Object.assign(bench, buildBenchPreset(preset, disk()));
   render();
 }
 
