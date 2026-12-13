@@ -1512,4 +1512,65 @@ mod tests {
         );
         assert_eq!(mount_is_read_only_in_str(mountinfo, "/mnt/missing"), None);
     }
+
+    #[test]
+    fn resolve_linux_disk_targets_meta_and_saturating_overlap_work() {
+        assert!(ranges_overlap(u64::MAX - 10, 20, u64::MAX - 5, 10));
+        assert!(!ranges_overlap(u64::MAX - 10, 5, u64::MAX - 5, 5));
+
+        let inv = json!({
+            "disks": [
+                {
+                    "device_path": "/dev/nvme0n1",
+                    "bus_type": 17,
+                    "model": "Generic",
+                    "nvme_model": "Samsung 990 PRO",
+                    "serial": "GENERIC",
+                    "nvme_serial": "S7B1-NVME",
+                    "firmware": "4B2Q",
+                    "disk_bytes": 1_000_000_000_000u64,
+                    "rotational": 0
+                },
+                {
+                    "device_path": "/dev/sdb",
+                    "bus_type": 7,
+                    "model": "USB SSD",
+                    "serial": "USB-SN",
+                    "disk_bytes": 250_000_000_000u64,
+                    "rotational": 0
+                },
+                {
+                    "device_path": "/dev/sda",
+                    "bus_type": 11,
+                    "model": "SATA HDD",
+                    "serial": "SATA-SN",
+                    "rotational": 1
+                },
+                {
+                    "bus_type": 17
+                }
+            ]
+        });
+
+        let targets = resolve_linux_disk_targets(&inv);
+        assert_eq!(
+            targets,
+            vec![
+                ("/dev/nvme0n1".into(), Some("nvme".into())),
+                ("/dev/sdb".into(), Some("sat".into())),
+                ("/dev/sda".into(), None),
+            ]
+        );
+
+        let nvme_meta = meta_from_inventory_disk(&inv["disks"][0]);
+        assert_eq!(nvme_meta.model.as_deref(), Some("Samsung 990 PRO"));
+        assert_eq!(nvme_meta.serial.as_deref(), Some("S7B1-NVME"));
+        assert_eq!(nvme_meta.firmware.as_deref(), Some("4B2Q"));
+        assert_eq!(nvme_meta.disk_bytes, Some(1_000_000_000_000));
+
+        let sata_meta = meta_from_inventory_disk(&inv["disks"][2]);
+        assert_eq!(sata_meta.model.as_deref(), Some("SATA HDD"));
+        assert_eq!(sata_meta.serial.as_deref(), Some("SATA-SN"));
+        assert_eq!(sata_meta.rotational, Some(1));
+    }
 }
