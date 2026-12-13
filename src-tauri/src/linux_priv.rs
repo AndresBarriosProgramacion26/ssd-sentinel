@@ -699,8 +699,13 @@ pub fn remap_raw_device_sector(
             "Ham sektör onarım uzunluğu 4 KiB–1 MiB arası 4096 katı olmalıdır ({len})."
         ));
     }
-    let raw_offset = libc::off_t::try_from(offset)
-        .map_err(|_| format!("Invalid LBA offset {offset}: exceeds off_t range"))?;
+    let end = offset
+        .checked_add(len as u64)
+        .ok_or_else(|| "Target sector range overflow.".to_string())?;
+    let raw_offset = libc::off64_t::try_from(offset)
+        .map_err(|_| format!("Invalid LBA offset {offset}: exceeds off64_t range"))?;
+    let _ = libc::off64_t::try_from(end)
+        .map_err(|_| format!("Invalid LBA end offset {end}: exceeds off64_t range"))?;
 
     if crate::platform_linux::is_block_device_rotational(device) == Some(false) {
         return Err(
@@ -748,9 +753,6 @@ pub fn remap_raw_device_sector(
             std::io::Error::last_os_error()
         ));
     }
-    let end = offset
-        .checked_add(len as u64)
-        .ok_or_else(|| "Hedef sektör aralığı taştı.".to_string())?;
     if end > disk_bytes {
         return Err(format!(
             "Hedef sektör aralığı ({offset}..{end}) disk boyutunu ({disk_bytes}) aşıyor."
@@ -767,11 +769,11 @@ pub fn remap_raw_device_sector(
     let mut written_total = 0usize;
     while written_total < len {
         let rc = unsafe {
-            libc::pwrite(
+            libc::pwrite64(
                 file.as_raw_fd(),
                 wslice[written_total..].as_ptr().cast::<libc::c_void>(),
                 len - written_total,
-                raw_offset + written_total as libc::off_t,
+                raw_offset + written_total as libc::off64_t,
             )
         };
         if rc > 0 {
@@ -812,11 +814,11 @@ pub fn remap_raw_device_sector(
     let mut read_err: Option<String> = None;
     while read_total < len {
         let rc = unsafe {
-            libc::pread(
+            libc::pread64(
                 file.as_raw_fd(),
                 rslice[read_total..].as_mut_ptr().cast::<libc::c_void>(),
                 len - read_total,
-                raw_offset + read_total as libc::off_t,
+                raw_offset + read_total as libc::off64_t,
             )
         };
         if rc > 0 {
@@ -1378,5 +1380,15 @@ mod tests {
         assert!(overflow.is_err());
         assert!(mark_ext_bad_blocks("/dev/sda1", 512, &[1]).is_err());
         assert!(mark_ext_bad_blocks("/dev/sda1", 4096, &[]).is_err());
+    }
+
+    #[test]
+    fn remap_raw_device_sector_rejects_end_offset_exceeding_off64() {
+        let near_max_aligned = (i64::MAX as u64) & !4095u64;
+        let err = remap_raw_device_sector("/dev/sda", near_max_aligned, 8192, 80.0).unwrap_err();
+        assert!(
+            err.contains("off64_t") || err.contains("range"),
+            "err: {err}"
+        );
     }
 }
