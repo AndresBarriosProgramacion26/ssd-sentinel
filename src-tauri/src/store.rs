@@ -21,9 +21,13 @@ pub fn decimal_greater(a: &str, b: &str) -> bool {
     a.len() > b.len() || (a.len() == b.len() && a > b)
 }
 
+fn parent_dir_to_create(path: &Path) -> Option<&Path> {
+    path.parent().filter(|p| !p.as_os_str().is_empty())
+}
+
 impl Store {
     pub fn open(path: &Path) -> Result<Self, String> {
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = parent_dir_to_create(path) {
             std::fs::create_dir_all(parent).map_err(err)?;
         }
         let db = Connection::open(path).map_err(err)?;
@@ -711,5 +715,19 @@ mod tests {
             .unwrap()
             .is_none());
         assert_eq!(store.list_optimizations().unwrap(), json!([]));
+    }
+
+    #[test]
+    fn parent_dir_to_create_skips_empty_and_root_parents() {
+        assert_eq!(parent_dir_to_create(Path::new("sentinel.sqlite3")), None);
+        assert_eq!(parent_dir_to_create(Path::new("/")), None);
+        assert_eq!(
+            parent_dir_to_create(Path::new("data/sentinel.sqlite3")),
+            Some(Path::new("data"))
+        );
+        assert_eq!(
+            parent_dir_to_create(Path::new("/tmp/ssd-sentinel/db.sqlite3")),
+            Some(Path::new("/tmp/ssd-sentinel"))
+        );
     }
 }
