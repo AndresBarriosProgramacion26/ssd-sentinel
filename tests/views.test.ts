@@ -37,9 +37,9 @@ import { defaultRecoveryFileFilters } from "../src/recovery-files.ts";
 import { header, navigation } from "../src/views/shell.ts";
 import { smartView } from "../src/views/smart.ts";
 import { isPinpointEngine, surfaceView } from "../src/views/surface.ts";
-import { devWorkspaceCard, mergedTierMoves, smartTierResultBanner } from "../src/views/tiering.ts";
+import { devWorkspaceCard, mergedTierMoves, smartTierCard, smartTierResultBanner } from "../src/views/tiering.ts";
 import { quickOpenCard, toolsView } from "../src/views/tools.ts";
-import type { AppState, DevWorkspaceAnalysis, Disk, Event, HealthForecast, History, Job, TierMoveRecord } from "../src/types.ts";
+import type { AppState, DevWorkspaceAnalysis, Disk, Event, HealthForecast, History, Job, TierAnalysis, TierMoveRecord } from "../src/types.ts";
 
 function sampleDisk(): Disk {
   return {
@@ -1286,5 +1286,209 @@ test("describeOptimization and optimizeApiFor cover all optimization branches in
   assert.equal(optimizeApiFor("release_quarantine"), "Remove .ssd-sentinel-quarantine markers");
   assert.equal(optimizeApiFor("ntfs_8dot3"), "fsutil.exe behavior set disable8dot3");
   assert.equal(optimizeApiFor("compact_wsl_vhdx"), "wsl.exe --shutdown + diskpart.exe /s (attach vdisk readonly + compact vdisk)");
+  setLang("tr");
+});
+
+test("smartTierCard and devWorkspaceCard render companion pairing, candidates, moves, and dev projects", () => {
+  setLang("en");
+  const ssd = sampleDisk();
+  const tierAnalysis: TierAnalysis = {
+    disk_id: ssd.id,
+    letter: "C",
+    disk_type: "NVMe SSD",
+    is_ssd: true,
+    fill_percent: 82.4,
+    free_bytes: 80_000_000_000,
+    size_bytes: 500_000_000_000,
+    slc_pressure: "high",
+    slc_note_tr: "SSD dolu",
+    extreme_fragmented_count: 5,
+    worst_extents: 120,
+    companion: {
+      disk_id: "hdd-1",
+      model: "WD Archive",
+      letter: "D",
+      type: "HDD",
+      free_bytes: 900_000_000_000,
+      role: "hdd_archive",
+    },
+    total_reclaimable_bytes: 40_000_000_000,
+    candidates: [
+      {
+        id: "cand-1",
+        name: "Videos",
+        path: "C:\\Users\\a\\Videos",
+        is_dir: true,
+        size_bytes: 40_000_000_000,
+        file_count: 42,
+        days_untouched: 90,
+        category: "video",
+        score: 88,
+        reason_tr: "Eski video klasörü",
+        recommended_direction: "to_hdd",
+      },
+    ],
+    active_moves: [
+      {
+        id: "mv-1",
+        source_path: "C:\\Users\\a\\ISO",
+        target_path: "D:\\SSD-Sentinel-Arsiv\\C\\ISO",
+        source_letter: "C",
+        target_letter: "D",
+        is_dir: true,
+        junction_created: true,
+        size_bytes: 10_000_000_000,
+        file_count: 2,
+        direction: "to_hdd",
+        moved_at: "2026-12-01T10:00:00Z",
+      },
+    ],
+    summary_tr: "1 soğuk aday",
+  };
+
+  const tierHtml = smartTierCard({
+    d: ssd,
+    selectedLetter: "C",
+    sysLive: true,
+    diskVolOk: true,
+    state: sampleState(),
+    tierAnalysis,
+    tierAnalyzing: false,
+    tierTransferring: false,
+    tierMoves: [],
+    activeTierJob: null,
+    pending: false,
+  });
+  assert.ok(tierHtml.includes("SSD → HDD Tiering Ready"));
+  assert.ok(tierHtml.includes("82.4% full"));
+  assert.ok(tierHtml.includes("Offload to HDD (D:)"));
+  assert.ok(tierHtml.includes("Restore to SSD"));
+  assert.ok(tierHtml.includes("WD Archive"));
+
+  const tierNoCompanionHtml = smartTierCard({
+    d: ssd,
+    selectedLetter: "C",
+    sysLive: true,
+    diskVolOk: true,
+    state: sampleState(),
+    tierAnalysis: { ...tierAnalysis, companion: null, candidates: [] },
+    tierAnalyzing: false,
+    tierTransferring: false,
+    tierMoves: [],
+    activeTierJob: null,
+    pending: false,
+  });
+  assert.ok(tierNoCompanionHtml.includes("No companion NTFS HDD detected"));
+
+  const devAnalysis: DevWorkspaceAnalysis = {
+    disk_id: ssd.id,
+    letter: "C",
+    scanned_roots: ["C:\\dev"],
+    scan_ms: 120,
+    truncated: false,
+    total_artifact_bytes: 2_000_000_000,
+    stale_artifact_bytes: 1_500_000_000,
+    total_cache_bytes: 3_000_000_000,
+    total_vhdx_bytes: 10_000_000_000,
+    total_reclaimable_bytes: 4_500_000_000,
+    offload_target: {
+      disk_id: "hdd-1",
+      model: "WD Archive",
+      letter: "D",
+      type: "HDD",
+      free_bytes: 900_000_000_000,
+      direction: "to_hdd",
+    },
+    projects: [
+      {
+        id: "p1",
+        name: "active-app",
+        path: "C:\\dev\\active-app",
+        stack: "node",
+        days_untouched: 2,
+        stale: false,
+        has_git: true,
+        has_env: true,
+        recent_git_edit: true,
+        artifact_bytes: 500_000_000,
+        artifacts: [
+          {
+            id: "a1",
+            name: "node_modules",
+            path: "C:\\dev\\active-app\\node_modules",
+            size_bytes: 500_000_000,
+            file_count: 1000,
+            clean_token: "tok-1",
+          },
+        ],
+      },
+      {
+        id: "p2",
+        name: "old-rust",
+        path: "C:\\dev\\old-rust",
+        stack: "rust",
+        days_untouched: 30,
+        stale: true,
+        has_git: false,
+        has_env: false,
+        recent_git_edit: false,
+        artifact_bytes: 1_500_000_000,
+        artifacts: [],
+      },
+    ],
+    global_caches: [
+      {
+        id: "gc-1",
+        name: "Ollama",
+        name_en: "Ollama Models",
+        kind: "ai_model",
+        path: "C:\\Users\\a\\.ollama",
+        size_bytes: 3_000_000_000,
+        file_count: 8,
+        days_untouched: 12,
+        is_junction: true,
+        can_offload: false,
+        can_clean: true,
+        clean_token: "tok-cache",
+        note_tr: "Not",
+        note_en: "AI weights cache",
+      },
+    ],
+    vhdx_files: [
+      {
+        id: "vhdx-1",
+        name: "docker_data.vhdx",
+        kind: "docker_vhdx",
+        path: "C:\\Users\\a\\AppData\\Local\\Docker\\ext4.vhdx",
+        drive_letter: "C",
+        size_bytes: 10_000_000_000,
+      },
+    ],
+    summary_tr: "",
+    summary_en: "",
+  };
+
+  const devStaleHtml = devWorkspaceCard({
+    d: ssd,
+    selectedLetter: "C",
+    sysLive: true,
+    diskVolOk: true,
+    state: sampleState({
+      windows: { system_tuning: { dev_drive_supported: true } },
+    }),
+    devAnalysis,
+    devScanning: false,
+    devCleaning: false,
+    tierTransferring: false,
+    devCustomRoot: "C:\\custom",
+    devFilter: "stale",
+    pending: false,
+  });
+  assert.ok(devStaleHtml.includes("old-rust"));
+  assert.ok(!devStaleHtml.includes("active-app"));
+  assert.ok(devStaleHtml.includes("Clean Cache"));
+  assert.ok(devStaleHtml.includes("Compact VHDX"));
+  assert.ok(devStaleHtml.includes("Dev Drive Ready (ReFS)"));
+  assert.ok(devStaleHtml.includes("C:\\custom"));
   setLang("tr");
 });
