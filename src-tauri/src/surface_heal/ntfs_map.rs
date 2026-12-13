@@ -1123,4 +1123,29 @@ mod tests {
         bad_rec_shift[64] = (-17i8) as u8;
         assert!(NtfsBootInfo::parse(&bad_rec_shift, 0, 0).is_none());
     }
+
+    #[test]
+    fn apply_usa_fixup_and_utf16_decode_handle_valid_and_malformed_inputs() {
+        assert!(apply_usa_fixup(&[0u8; 511]).is_none());
+        let bad_sig = [0u8; 1024];
+        assert!(apply_usa_fixup(&bad_sig).is_none());
+
+        let mut rec = vec![0u8; 1024];
+        rec[0..4].copy_from_slice(b"FILE");
+        rec[4..6].copy_from_slice(&48u16.to_le_bytes());
+        rec[6..8].copy_from_slice(&3u16.to_le_bytes());
+        rec[48..50].copy_from_slice(&0xAA55u16.to_le_bytes()); // USN
+        rec[50..52].copy_from_slice(&0x1122u16.to_le_bytes()); // sector 1 orig bytes
+        rec[52..54].copy_from_slice(&0x3344u16.to_le_bytes()); // sector 2 orig bytes
+        rec[510..512].copy_from_slice(&0xAA55u16.to_le_bytes()); // matches USN
+        rec[1022..1024].copy_from_slice(&0x9999u16.to_le_bytes()); // mismatch -> keep as-is
+
+        let fixed = apply_usa_fixup(&rec).unwrap();
+        assert_eq!(&fixed[510..512], &0x1122u16.to_le_bytes());
+        assert_eq!(&fixed[1022..1024], &0x9999u16.to_le_bytes());
+
+        assert_eq!(decode_utf16le_slice(b"a\0b\0\0\0"), "ab");
+        // Trailing odd byte is safely ignored by as_chunks::<2>().
+        assert_eq!(decode_utf16le_slice(b"X\0\xFF"), "X");
+    }
 }
