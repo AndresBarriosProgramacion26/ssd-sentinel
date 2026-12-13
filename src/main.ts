@@ -97,6 +97,12 @@ import {
 import { surfaceView } from "./views/surface";
 import { smartView } from "./views/smart";
 import { mergedTierMoves as mergedTierMovesFor } from "./views/tiering";
+import {
+  currentJobFor,
+  isPortableEditionFor,
+  pruneCleanedDevArtifact,
+  recoveryJobFor,
+} from "./state/selectors";
 import "./style.css";
 import "./recovery.css";
 
@@ -194,19 +200,9 @@ const syncSkipLink = () => {
 };
 syncSkipLink();
 const disk = () => state?.disks.find((d) => d.id === selected);
-const isPortableEdition = () =>
-  !!(
-    state?.portable ||
-    updateStatus?.portable ||
-    updateStatus?.asset_kind === "portable_zip"
-  );
-const currentJob = (kind: string) =>
-  viewedJob?.kind === kind && viewedJob.disk_id === selected
-    ? viewedJob
-    : state?.job?.kind === kind && state.job.disk_id === selected
-      ? state.job
-      : null;
-const recoveryJob = () => currentJob("recovery") ?? recoveryHistory.find((job) => job.disk_id === selected) ?? null;
+const isPortableEdition = () => isPortableEditionFor(state, updateStatus);
+const currentJob = (kind: string) => currentJobFor(kind, selected, viewedJob, state);
+const recoveryJob = () => recoveryJobFor(selected, viewedJob, state, recoveryHistory);
 
 function toast(rawText: string, error = false) {
   const text = translateBackendError(rawText, getLang());
@@ -1201,42 +1197,7 @@ function cleanDevArtifact(
           confirmation: confirmationToken,
         });
         if (devAnalysis && devAnalysis.disk_id === diskId) {
-          const normTarget = artifactPath.toLowerCase();
-          const projects = devAnalysis.projects.map((p) => {
-            const artifacts = p.artifacts.filter(
-              (a) => a.path.toLowerCase() !== normTarget,
-            );
-            return {
-              ...p,
-              artifacts,
-              artifact_bytes: artifacts.reduce((s, a) => s + a.size_bytes, 0),
-            };
-          });
-          const global_caches = devAnalysis.global_caches.filter(
-            (c) => c.path.toLowerCase() !== normTarget,
-          );
-          const total_artifact_bytes = projects.reduce(
-            (s, p) => s + p.artifact_bytes,
-            0,
-          );
-          const stale_artifact_bytes = projects
-            .filter((p) => p.stale)
-            .reduce((s, p) => s + p.artifact_bytes, 0);
-          const total_cache_bytes = global_caches
-            .filter((c) => !c.is_junction)
-            .reduce((s, c) => s + c.size_bytes, 0);
-          const reclaimable_cache = global_caches
-            .filter((c) => c.can_clean)
-            .reduce((s, c) => s + c.size_bytes, 0);
-          devAnalysis = {
-            ...devAnalysis,
-            projects,
-            global_caches,
-            total_artifact_bytes,
-            stale_artifact_bytes,
-            total_cache_bytes,
-            total_reclaimable_bytes: stale_artifact_bytes + reclaimable_cache,
-          };
+          devAnalysis = pruneCleanedDevArtifact(devAnalysis, artifactPath);
         }
         const msg =
           getLang() === "en"
