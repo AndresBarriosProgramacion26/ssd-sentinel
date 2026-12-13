@@ -203,17 +203,24 @@ fn extract_primary_data_runs(record: &[u8], cluster_bytes: u64) -> Option<(Vec<(
         }
         let attr_len =
             u32::from_le_bytes(buf[attr_off + 4..attr_off + 8].try_into().ok()?) as usize;
-        if attr_len < 16 || attr_off + attr_len > buf.len() {
+        let Some(attr_end) = attr_off
+            .checked_add(attr_len)
+            .filter(|&end| attr_len >= 16 && end <= buf.len())
+        else {
             break;
-        }
+        };
         let non_resident = buf[attr_off + 8] != 0;
         let name_len = buf[attr_off + 9];
-        if attr_type == 0x80 && name_len == 0 && non_resident && attr_off + 56 <= buf.len() {
+        if attr_type == 0x80
+            && name_len == 0
+            && non_resident
+            && attr_end.saturating_sub(attr_off) >= 56
+        {
             let run_off =
                 u16::from_le_bytes(buf[attr_off + 32..attr_off + 34].try_into().ok()?) as usize;
             let real_size = u64::from_le_bytes(buf[attr_off + 48..attr_off + 56].try_into().ok()?);
-            if attr_off + run_off <= attr_off + attr_len {
-                let runs = decode_ntfs_data_runs(&buf[attr_off + run_off..attr_off + attr_len]);
+            if let Some(run_start) = attr_off.checked_add(run_off).filter(|&s| s <= attr_end) {
+                let runs = decode_ntfs_data_runs(&buf[run_start..attr_end]);
                 if !runs.is_empty() {
                     let alloc_bytes: u64 = runs.iter().fold(0u64, |acc, (_, c)| {
                         acc.saturating_add(c.saturating_mul(cluster_bytes))
@@ -227,7 +234,7 @@ fn extract_primary_data_runs(record: &[u8], cluster_bytes: u64) -> Option<(Vec<(
                 }
             }
         }
-        attr_off += attr_len;
+        attr_off = attr_end;
     }
     None
 }
@@ -268,42 +275,50 @@ fn parse_active_mft_record(record: &[u8], record_index: u64) -> Option<ParsedAct
         }
         let attr_len =
             u32::from_le_bytes(buf[attr_off + 4..attr_off + 8].try_into().ok()?) as usize;
-        if attr_len < 16 || attr_off + attr_len > buf.len() {
+        let Some(attr_end) = attr_off
+            .checked_add(attr_len)
+            .filter(|&end| attr_len >= 16 && end <= buf.len())
+        else {
             break;
-        }
+        };
         let non_resident = buf[attr_off + 8] != 0;
 
-        if attr_type == 0x30 && !non_resident && attr_off + 22 <= buf.len() {
+        if attr_type == 0x30 && !non_resident && attr_end.saturating_sub(attr_off) >= 22 {
             let val_off =
                 u16::from_le_bytes(buf[attr_off + 20..attr_off + 22].try_into().ok()?) as usize;
-            let base = attr_off + val_off;
-            if base + 66 <= attr_off + attr_len {
-                let p_raw = u64::from_le_bytes(buf[base..base + 8].try_into().ok()?);
-                let p_idx = p_raw & 0x0000_FFFF_FFFF_FFFF;
-                let fn_chars = buf[base + 64] as usize;
-                let ns = buf[base + 65];
-                let name_end = (base + 66 + fn_chars * 2).min(attr_off + attr_len);
-                let decoded = decode_utf16le_slice(&buf[base + 66..name_end]);
-                if !decoded.is_empty() && (best_ns == u8::MAX || best_ns == 2 || ns != 2) {
-                    best_name = decoded;
-                    best_ns = ns;
-                    parent_record = p_idx;
+            if let Some(base) = attr_off.checked_add(val_off) {
+                if base.checked_add(66).is_some_and(|e| e <= attr_end) {
+                    let p_raw = u64::from_le_bytes(buf[base..base + 8].try_into().ok()?);
+                    let p_idx = p_raw & 0x0000_FFFF_FFFF_FFFF;
+                    let fn_chars = buf[base + 64] as usize;
+                    let ns = buf[base + 65];
+                    let name_start = base + 66;
+                    let name_end = name_start
+                        .saturating_add(fn_chars.saturating_mul(2))
+                        .min(attr_end);
+                    let decoded = decode_utf16le_slice(&buf[name_start..name_end]);
+                    if !decoded.is_empty() && (best_ns == u8::MAX || best_ns == 2 || ns != 2) {
+                        best_name = decoded;
+                        best_ns = ns;
+                        parent_record = p_idx;
+                    }
                 }
             }
-        } else if matches!(attr_type, 0x80 | 0xA0) && non_resident && attr_off + 56 <= buf.len() {
+        } else if matches!(attr_type, 0x80 | 0xA0)
+            && non_resident
+            && attr_end.saturating_sub(attr_off) >= 56
+        {
             let run_off =
                 u16::from_le_bytes(buf[attr_off + 32..attr_off + 34].try_into().ok()?) as usize;
-            if attr_off + run_off <= attr_off + attr_len {
-                for (lcn, count) in
-                    decode_ntfs_data_runs(&buf[attr_off + run_off..attr_off + attr_len])
-                {
+            if let Some(run_start) = attr_off.checked_add(run_off).filter(|&s| s <= attr_end) {
+                for (lcn, count) in decode_ntfs_data_runs(&buf[run_start..attr_end]) {
                     if lcn >= 0 && count > 0 {
                         runs.push((lcn as u64, count));
                     }
                 }
             }
         }
-        attr_off += attr_len;
+        attr_off = attr_end;
     }
 
     if best_name.is_empty() && runs.is_empty() && !is_dir {
@@ -925,5 +940,19 @@ mod tests {
         let (parsed_runs, size) = extract_primary_data_runs(&rec, 4096).unwrap();
         assert_eq!(parsed_runs.len(), 2);
         assert_eq!(size, u64::MAX);
+    }
+
+    #[test]
+    fn mft_attribute_overflow_bounds_return_cleanly_without_panic() {
+        let mut rec = make_mft_record(true, false, 5, "ok.txt", None);
+        // Set huge u32::MAX attribute length at offset 56.
+        rec[60..64].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(extract_primary_data_runs(&rec, 4096).is_none());
+        assert!(parse_active_mft_record(&rec, 10).is_none());
+
+        // Valid attribute length, malformed val_off = u16::MAX in 0x30 attribute.
+        let mut rec2 = make_mft_record(true, false, 5, "ok.txt", None);
+        rec2[56 + 20..56 + 22].copy_from_slice(&u16::MAX.to_le_bytes());
+        assert!(parse_active_mft_record(&rec2, 11).is_none());
     }
 }
