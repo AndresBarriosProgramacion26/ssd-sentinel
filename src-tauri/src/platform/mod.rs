@@ -16,6 +16,7 @@ use std::{
     time::Duration,
 };
 
+mod identity;
 mod mapping;
 mod nvme_win;
 pub use mapping::{attach_volumes, verify_disk_mapping};
