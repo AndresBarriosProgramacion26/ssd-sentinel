@@ -16,30 +16,15 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[derive(Clone, Debug)]
-pub struct MountEntry {
-    pub major_minor: String,
-    pub fs_root: String,
-    pub mount_point: String,
-    pub fstype: String,
-    pub source: String,
-    pub options: String,
-}
+mod parsers;
 
-#[derive(Clone, Debug)]
-pub struct DiskStatRow {
-    pub major: u64,
-    pub minor: u64,
-    pub name: String,
-    pub reads_completed: u64,
-    pub sectors_read: u64,
-    pub ms_reading: u64,
-    pub writes_completed: u64,
-    pub sectors_written: u64,
-    pub ms_writing: u64,
-    pub ios_in_progress: u64,
-    pub ms_doing_io: u64,
-}
+use parsers::{
+    is_local_real_fs, is_physical_block_name, mount_is_read_only_in_str, unescape_mount_field,
+};
+pub use parsers::{
+    parse_diskstats_str, parse_mountinfo_str, parse_pcie_gen, parse_scheduler_str,
+    unescape_udev_label, DiskStatRow, MountEntry,
+};
 
 fn read_trimmed(path: &Path) -> Option<String> {
     fs::read_to_string(path)
@@ -91,77 +76,6 @@ pub fn statvfs_bytes(path: &Path) -> Option<(u64, u64)> {
     Some((total, free))
 }
 
-fn unescape_mount_field(raw: &str) -> String {
-    let mut out = Vec::with_capacity(raw.len());
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && i + 3 < bytes.len()
-            && bytes[i + 1..i + 4].iter().all(|b| matches!(b, b'0'..=b'7'))
-        {
-            if let Ok(oct) = std::str::from_utf8(&bytes[i + 1..i + 4]) {
-                if let Ok(val) = u8::from_str_radix(oct, 8) {
-                    out.push(val);
-                    i += 4;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-pub fn unescape_udev_label(raw: &str) -> String {
-    let mut out = Vec::with_capacity(raw.len());
-    let bytes = raw.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'\\'
-            && i + 3 < bytes.len()
-            && bytes[i + 1] == b'x'
-            && bytes[i + 2].is_ascii_hexdigit()
-            && bytes[i + 3].is_ascii_hexdigit()
-        {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 2..i + 4]) {
-                if let Ok(val) = u8::from_str_radix(hex, 16) {
-                    out.push(val);
-                    i += 4;
-                    continue;
-                }
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-pub fn parse_mountinfo_str(content: &str) -> Vec<MountEntry> {
-    let mut out = Vec::new();
-    for line in content.lines() {
-        let Some((left, right)) = line.split_once(" - ") else {
-            continue;
-        };
-        let lparts: Vec<&str> = left.split(' ').collect();
-        let rparts: Vec<&str> = right.split(' ').collect();
-        if lparts.len() < 5 || rparts.len() < 3 {
-            continue;
-        }
-        out.push(MountEntry {
-            major_minor: lparts[2].to_owned(),
-            fs_root: unescape_mount_field(lparts[3]),
-            mount_point: unescape_mount_field(lparts[4]),
-            fstype: rparts[0].to_owned(),
-            source: unescape_mount_field(rparts[1]),
-            options: rparts[2].to_owned(),
-        });
-    }
-    out
-}
-
 pub fn mounted_volumes() -> Vec<MountEntry> {
     let Ok(raw) = fs::read_to_string("/proc/self/mountinfo") else {
         return Vec::new();
@@ -195,129 +109,6 @@ pub fn mounted_volumes() -> Vec<MountEntry> {
                 )
         })
         .collect()
-}
-
-pub fn parse_diskstats_str(content: &str) -> Vec<DiskStatRow> {
-    let mut out = Vec::new();
-    for line in content.lines() {
-        let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 14 {
-            continue;
-        }
-        let Ok(major) = fields[0].parse::<u64>() else {
-            continue;
-        };
-        let Ok(minor) = fields[1].parse::<u64>() else {
-            continue;
-        };
-        let Ok(reads_completed) = fields[3].parse::<u64>() else {
-            continue;
-        };
-        let Ok(sectors_read) = fields[5].parse::<u64>() else {
-            continue;
-        };
-        let Ok(ms_reading) = fields[6].parse::<u64>() else {
-            continue;
-        };
-        let Ok(writes_completed) = fields[7].parse::<u64>() else {
-            continue;
-        };
-        let Ok(sectors_written) = fields[9].parse::<u64>() else {
-            continue;
-        };
-        let Ok(ms_writing) = fields[10].parse::<u64>() else {
-            continue;
-        };
-        let Ok(ios_in_progress) = fields[11].parse::<u64>() else {
-            continue;
-        };
-        let Ok(ms_doing_io) = fields[12].parse::<u64>() else {
-            continue;
-        };
-        out.push(DiskStatRow {
-            major,
-            minor,
-            name: fields[2].to_owned(),
-            reads_completed,
-            sectors_read,
-            ms_reading,
-            writes_completed,
-            sectors_written,
-            ms_writing,
-            ios_in_progress,
-            ms_doing_io,
-        });
-    }
-    out
-}
-
-pub fn parse_pcie_gen(raw: &str) -> Option<u64> {
-    let speed = raw.split_whitespace().next()?;
-    match speed {
-        "2.5" | "2.50" => Some(1),
-        "5" | "5.0" | "5.00" => Some(2),
-        "8" | "8.0" | "8.00" => Some(3),
-        "16" | "16.0" | "16.00" => Some(4),
-        "32" | "32.0" | "32.00" => Some(5),
-        "64" | "64.0" | "64.00" => Some(6),
-        _ => None,
-    }
-}
-
-pub fn parse_scheduler_str(raw: &str) -> (Option<String>, Vec<String>) {
-    let mut current = None;
-    let mut available = Vec::new();
-    for tok in raw.split_whitespace() {
-        if tok.starts_with('[') && tok.ends_with(']') && tok.len() > 2 {
-            let name = tok[1..tok.len() - 1].to_owned();
-            current = Some(name.clone());
-            available.push(name);
-        } else if !tok.is_empty() {
-            available.push(tok.to_owned());
-        }
-    }
-    (current, available)
-}
-
-fn is_physical_block_name(name: &str) -> bool {
-    let ignored = [
-        "loop", "ram", "zram", "sr", "fd", "dm-", "md", "nbd", "mtd", "pktcdvd",
-    ];
-    if ignored.iter().any(|p| name.starts_with(p)) {
-        return false;
-    }
-    // Skip NVMe controller multipath sub-nodes like nvme0c0n1 if nvme0n1 exists
-    if name.starts_with("nvme") && name.contains('c') && name.contains('n') {
-        let after_nvme = &name[4..];
-        if let Some((ctrl, _)) = after_nvme.split_once('c') {
-            if !ctrl.is_empty() && ctrl.bytes().all(|b| b.is_ascii_digit()) {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-fn is_local_real_fs(fstype: &str) -> bool {
-    matches!(
-        fstype.to_ascii_lowercase().as_str(),
-        "ext4"
-            | "ext3"
-            | "ext2"
-            | "btrfs"
-            | "xfs"
-            | "f2fs"
-            | "zfs"
-            | "bcachefs"
-            | "ntfs"
-            | "ntfs3"
-            | "fuseblk"
-            | "vfat"
-            | "exfat"
-            | "fat32"
-            | "jfs"
-            | "reiserfs"
-    )
 }
 
 fn read_symlink_map(dir: &Path) -> HashMap<String, Vec<String>> {
@@ -1160,31 +951,6 @@ pub fn is_block_device_rotational(device_path: &str) -> Option<bool> {
             .join("queue/rotational"),
     )
     .map(|v| v != 0)
-}
-
-fn mount_is_read_only_in_str(raw: &str, mount_point: &str) -> Option<bool> {
-    let norm = mount_point.trim_end_matches('/');
-    let target = if norm.is_empty() { "/" } else { norm };
-    let mut matched = None;
-    for line in raw.lines() {
-        let Some((left, right)) = line.split_once(" - ") else {
-            continue;
-        };
-        let lparts: Vec<&str> = left.split(' ').collect();
-        let rparts: Vec<&str> = right.split(' ').collect();
-        if lparts.len() < 6 || rparts.len() < 3 {
-            continue;
-        }
-        let mp = unescape_mount_field(lparts[4]);
-        let mp_norm = mp.trim_end_matches('/');
-        let mp_cmp = if mp_norm.is_empty() { "/" } else { mp_norm };
-        if mp_cmp == target {
-            let ro_vfs = lparts[5].split(',').any(|o| o == "ro");
-            let ro_sb = rparts[2].split(',').any(|o| o == "ro");
-            matched = Some(ro_vfs || ro_sb);
-        }
-    }
-    matched
 }
 
 /// Checks `/proc/self/mountinfo` to determine whether `mount_point` is currently mounted read-only.
