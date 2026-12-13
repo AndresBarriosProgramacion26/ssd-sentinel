@@ -10,11 +10,15 @@
 //!   respecting `--same-fs` (`same_filesystem`) without aborting on permission-denied entries.
 
 mod format;
+mod helpers;
 mod types;
 
 pub use format::{
     classify_extension, format_human_bytes, format_text_report, normalize_category_filter,
     VALID_CATEGORIES,
+};
+use helpers::{
+    crosses_dir_boundary, dir_device_id, file_extension_token, join_rel_key, root_display_name,
 };
 pub use types::{
     CategoryStat, ExtensionStat, SpaceBreakdownReport, SpaceNode, SpaceScanOptions, TopEntry,
@@ -23,7 +27,6 @@ pub use types::{
 use crate::cow_fs::{self, FileLinkInfo, HardlinkTracker};
 use std::{
     collections::{BTreeMap, BinaryHeap, HashMap, VecDeque},
-    fs::Metadata,
     path::{Path, PathBuf},
     sync::{Condvar, Mutex},
     time::Instant,
@@ -108,80 +111,6 @@ struct BucketAccum {
 }
 
 const MAX_TREE_CHILDREN_PER_NODE: usize = 64;
-
-fn dir_device_id(path: &Path, meta: &Metadata) -> Option<u64> {
-    #[cfg(unix)]
-    {
-        let _ = path;
-        use std::os::unix::fs::MetadataExt;
-        Some(meta.dev())
-    }
-    #[cfg(windows)]
-    {
-        let _ = meta;
-        use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
-        use windows_sys::Win32::{
-            Foundation::HANDLE,
-            Storage::FileSystem::{
-                GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_READ_ATTRIBUTES,
-            },
-        };
-        // FILE_FLAG_BACKUP_SEMANTICS (0x0200_0000) | FILE_FLAG_OPEN_REPARSE_POINT (0x0020_0000)
-        let file = std::fs::OpenOptions::new()
-            .access_mode(FILE_READ_ATTRIBUTES)
-            .share_mode(0x7)
-            .custom_flags(0x0220_0000)
-            .open(path)
-            .ok()?;
-        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle() as HANDLE, &mut info) };
-        (ok != 0).then(|| u64::from(info.dwVolumeSerialNumber))
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = (path, meta);
-        None
-    }
-}
-
-fn crosses_dir_boundary(root_dev: Option<u64>, child_path: &Path, child_meta: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        cow_fs::crosses_subvolume_boundary(root_dev, child_path, child_meta)
-            || matches!(
-                (root_dev, dir_device_id(child_path, child_meta)),
-                (Some(expected), Some(actual)) if actual != expected
-            )
-    }
-    #[cfg(not(windows))]
-    {
-        cow_fs::crosses_subvolume_boundary(root_dev, child_path, child_meta)
-    }
-}
-
-fn root_display_name(root: &Path) -> String {
-    root.file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| root.to_string_lossy().into_owned())
-}
-
-fn join_rel_key(parent_key: &str, child_name: &str) -> String {
-    if parent_key.is_empty() {
-        child_name.to_owned()
-    } else {
-        format!("{parent_key}/{child_name}")
-    }
-}
-
-fn file_extension_token(name: &str) -> String {
-    Path::new(name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.trim().to_ascii_lowercase())
-        .filter(|e| !e.is_empty() && e.len() <= 24)
-        .unwrap_or_else(|| "(none)".to_owned())
-}
 
 /// Performs a strictly read-only parallel space breakdown on `root`, deduplicating hardlinks
 /// via `(dev, ino)` and honoring Btrfs/filesystem boundaries cleanly.
