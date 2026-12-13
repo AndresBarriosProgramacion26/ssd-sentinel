@@ -50,6 +50,11 @@ enum RawDevReader {
     Helper(String),
 }
 
+fn to_off64(offset: u64) -> Result<libc::off64_t, String> {
+    libc::off64_t::try_from(offset)
+        .map_err(|_| format!("Invalid LBA offset {offset}: exceeds off64_t range"))
+}
+
 impl RawDevReader {
     fn open(device: &str, chunk_size: usize) -> Result<Self, String> {
         if linux_priv::has_direct_device_access(device) {
@@ -88,6 +93,7 @@ impl RawDevReader {
     fn read_timed(&mut self, offset: u64, len: usize) -> Result<f64, String> {
         match self {
             Self::Direct(file, buf) => {
+                let raw_off = to_off64(offset)?;
                 let slice = &mut buf.as_mut_slice()[..len];
                 let t0 = Instant::now();
                 let n = loop {
@@ -96,7 +102,7 @@ impl RawDevReader {
                             file.as_raw_fd(),
                             slice.as_mut_ptr().cast::<libc::c_void>(),
                             len,
-                            offset as libc::off64_t,
+                            raw_off,
                         )
                     };
                     if rc < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR)
@@ -148,13 +154,17 @@ impl ReadAt for RawDevReader {
                     let want = (out.len() - done).min(cap);
                     let aligned_want = want.div_ceil(4096) * 4096;
                     let req = aligned_want.min(cap);
+                    let cur_off = offset
+                        .checked_add(done as u64)
+                        .ok_or_else(|| "Read offset overflow.".to_string())?;
+                    let raw_off = to_off64(cur_off)?;
                     let slice = &mut buf.as_mut_slice()[..req];
                     let rc = unsafe {
-                        libc::pread(
+                        libc::pread64(
                             file.as_raw_fd(),
                             slice.as_mut_ptr().cast::<libc::c_void>(),
                             req,
-                            (offset + done as u64) as libc::off_t,
+                            raw_off,
                         )
                     };
                     if rc < 0 {
@@ -2190,7 +2200,15 @@ fn run_unmounted_raw_repair(
 
 #[cfg(test)]
 mod tests {
-    use super::hdd_needs_raw_remap;
+    use super::{hdd_needs_raw_remap, to_off64};
+
+    #[test]
+    fn to_off64_rejects_overflowing_byte_offsets() {
+        assert_eq!(to_off64(0).unwrap(), 0);
+        assert_eq!(to_off64(i64::MAX as u64).unwrap(), i64::MAX);
+        assert!(to_off64((i64::MAX as u64) + 1).is_err());
+        assert!(to_off64(u64::MAX).is_err());
+    }
 
     #[test]
     fn hdd_dead_zone_or_isolation_is_never_verified_healthy() {
