@@ -848,3 +848,65 @@ test("format, bytes, compareRaw, escape, maskSerial, and mediaStatusBadge handle
   assert.equal(mediaStatusBadge({ media_status: "intact" }, "en")?.label, "Openable · Intact");
   assert.equal(mediaStatusBadge({ media_status: "unknown" }, "en"), null);
 });
+
+test("evaluateBenchmarkSpeed, computeSurfaceStepper, and badge helpers cover remaining edge cases", () => {
+  assert.equal(evaluateBenchmarkSpeed(null, "NVMe SSD"), null);
+  assert.equal(evaluateBenchmarkSpeed(0, "NVMe SSD"), null);
+  assert.equal(evaluateBenchmarkSpeed(Number.NaN, "HDD"), null);
+
+  assert.equal(evaluateBenchmarkSpeed(3500, "NVMe SSD", "PCIe 4.0", null, "en")?.band, "NVMe");
+  assert.equal(evaluateBenchmarkSpeed(3500, "NVMe SSD", "PCIe 4.0", null, "en")?.level, "ok");
+  assert.ok(
+    evaluateBenchmarkSpeed(1200, "NVMe SSD", "PCIe 3.0", { bottleneck: true }, "en")?.detail.includes(
+      "PCIe link bottleneck",
+    ),
+  );
+  assert.equal(evaluateBenchmarkSpeed(500, "NVMe SSD", "PCIe 3.0", null, "en")?.level, "critical");
+
+  assert.equal(evaluateBenchmarkSpeed(510, "SATA SSD", "SATA/600", null, "en")?.band, "SATA SSD");
+  assert.equal(evaluateBenchmarkSpeed(310, "SATA SSD", "SATA/600", null, "en")?.level, "ok");
+  assert.equal(evaluateBenchmarkSpeed(120, "SATA SSD", "SATA/600", null, "en")?.level, "warning");
+
+  assert.equal(evaluateBenchmarkSpeed(180, "HDD", "SATA/600", null, "en")?.band, "HDD");
+  assert.equal(evaluateBenchmarkSpeed(110, "HDD", "SATA/600", null, "en")?.level, "ok");
+  assert.equal(evaluateBenchmarkSpeed(45, "HDD", "SATA/600", null, "en")?.level, "warning");
+
+  assert.deepEqual(
+    computeSurfaceStepper({ hasFullScan: true, hasDiagnosis: true, hasPinpoint: false, hasTargets: false }),
+    { activeStep: 2, states: ["done", "done", "pending"] },
+  );
+  assert.deepEqual(
+    computeSurfaceStepper({ hasFullScan: true, hasDiagnosis: true, hasPinpoint: false, runningMode: "bad_zone_isolate" }),
+    { activeStep: 3, states: ["done", "done", "active"] },
+  );
+  assert.deepEqual(
+    computeSurfaceStepper({ hasFullScan: false, hasDiagnosis: false, hasPinpoint: false }),
+    { activeStep: 1, states: ["active", "pending", "pending"] },
+  );
+
+  assert.deepEqual(checkpointProgress(null), { completed: 0, total: 200, percent: 0 });
+  assert.deepEqual(checkpointProgress({ total_zones: 0, next_zone: 5 }), { completed: 1, total: 1, percent: 100 });
+  assert.deepEqual(checkpointProgress({ total_zones: 200, completed_zones: 50, progress_percent: 140 }), {
+    completed: 50,
+    total: 200,
+    percent: 100,
+  });
+
+  assert.equal(slcPressureBadge("high", false, "en").level, "critical");
+  assert.equal(slcPressureBadge("moderate", false, "en").label, "Moderate Usage");
+  assert.equal(slcPressureBadge("low", true, "en").label, "Low");
+
+  assert.equal(devStackBadge("Rust").level, "warning");
+  assert.equal(devStackBadge("UnknownStack").label, "UnknownStack");
+  assert.equal(devStackBadge(null).label, "Git Repo");
+
+  assert.equal(devCacheKindBadge("toolchain", "en").label, "Toolchain");
+  assert.equal(devCacheKindBadge("custom", "tr").label, "Önbellek");
+
+  assert.equal(ntfs8dot3Label(0, "en"), "Enabled on all");
+  assert.equal(ntfs8dot3Label(3, "en"), "Disabled on system");
+  assert.equal(ntfs8dot3Label(null, "en"), "Unknown");
+
+  assert.ok(devEnvSnippet("e:\\").includes("E:\\DevCaches\\cargo"));
+  assert.ok(devEnvSnippet("/mnt/hdd").includes("D:\\DevCaches\\ollama-models"));
+});
