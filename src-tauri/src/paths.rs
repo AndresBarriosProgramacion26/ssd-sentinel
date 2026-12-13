@@ -287,4 +287,43 @@ mod tests {
         let user_dir = default_user_data_dir();
         assert!(!user_dir.as_os_str().is_empty());
     }
+
+    #[test]
+    fn portable_markers_ignore_directories_and_resolve_env_and_installed_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("portable")).unwrap();
+        std::fs::create_dir(dir.path().join("portable.txt")).unwrap();
+        assert!(!has_portable_marker(Some(dir.path())));
+
+        let default_local = dir.path().join("local-data");
+        let explicit = dir.path().join("custom-data");
+
+        let env_portable = resolve_storage_paths(
+            Some(dir.path()),
+            Some(&default_local),
+            None,
+            false,
+            Some("yes"),
+            None,
+        )
+        .unwrap();
+        assert!(env_portable.portable);
+        assert_eq!(env_portable.data_dir, dir.path().join("data"));
+
+        let installed_override = resolve_storage_paths(
+            Some(dir.path()),
+            Some(&default_local),
+            Some(explicit.clone()),
+            false,
+            None,
+            Some(PathBuf::new()),
+        )
+        .unwrap();
+        assert!(!installed_override.portable);
+        assert_eq!(installed_override.data_dir, explicit);
+        assert_eq!(installed_override.webview_data_dir, None);
+
+        let exe_dir = current_exe_dir().unwrap();
+        assert!(exe_dir.is_dir());
+    }
 }
