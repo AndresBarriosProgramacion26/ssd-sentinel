@@ -825,4 +825,54 @@ mod tests {
         assert!(rep.note_tr.contains("2 kare"));
         assert_eq!(inspect_media("mp4", &repaired).status, "intact");
     }
+
+    #[test]
+    fn detect_ext_by_magic_covers_every_signature_branch() {
+        assert_eq!(detect_ext_by_magic(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        let mut png = PNG_SIGNATURE.to_vec();
+        png.extend_from_slice(&[0u8; 8]);
+        assert_eq!(detect_ext_by_magic(&png), Some("png"));
+        assert_eq!(detect_ext_by_magic(b"GIF87a\0\0\0\0"), Some("gif"));
+        assert_eq!(detect_ext_by_magic(b"GIF89a\0\0\0\0"), Some("gif"));
+
+        let mut bmp = vec![0u8; 54];
+        bmp[..2].copy_from_slice(b"BM");
+        assert_eq!(detect_ext_by_magic(&bmp), Some("bmp"));
+        assert_eq!(detect_ext_by_magic(&bmp[..53]), None);
+
+        for (tag, ext) in [(b"WEBP", "webp"), (b"AVI ", "avi"), (b"WAVE", "wav")] {
+            let mut riff = b"RIFF\0\0\0\0".to_vec();
+            riff.extend_from_slice(tag);
+            assert_eq!(detect_ext_by_magic(&riff), Some(ext));
+        }
+        assert_eq!(detect_ext_by_magic(b"RIFF\0\0\0\0XXXX"), None);
+
+        let mut mp4 = vec![0u8; 12];
+        mp4[4..8].copy_from_slice(b"ftyp");
+        assert_eq!(detect_ext_by_magic(&mp4), Some("mp4"));
+        assert_eq!(detect_ext_by_magic(&mp4[..11]), None);
+
+        assert_eq!(
+            detect_ext_by_magic(&[0x1A, 0x45, 0xDF, 0xA3, 0, 0]),
+            Some("mkv")
+        );
+        assert_eq!(detect_ext_by_magic(&[]), None);
+        assert_eq!(detect_ext_by_magic(b"plain text, no magic"), None);
+    }
+
+    #[test]
+    fn inspect_and_repair_handle_empty_and_garbage_buffers() {
+        for ext in ["jpg", "png", "gif", "mp4", "bin"] {
+            let rep = inspect_media(ext, &[]);
+            assert!(!rep.openable, "{ext} empty buffer must not be openable");
+            let (out, rep) = repair_media(ext, &[]);
+            assert!(!rep.openable, "{ext} empty repair must not be openable");
+            assert!(!rep.repaired);
+            assert!(out.is_empty());
+        }
+        let garbage = vec![0x5Au8; 4096];
+        let rep = inspect_media("bin", &garbage);
+        assert!(!rep.openable);
+        assert!(!rep.repaired);
+    }
 }
