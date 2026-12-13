@@ -2290,6 +2290,24 @@ mod tests {
     }
 
     #[test]
+    fn fmt_scan_amount_and_aligned_buf_format_and_align_cleanly() {
+        assert_eq!(fmt_scan_amount(0), "0.0 MB");
+        assert_eq!(fmt_scan_amount(500_000), "0.5 MB");
+        assert_eq!(fmt_scan_amount(999_999_999), "1000.0 MB");
+        assert_eq!(fmt_scan_amount(1_000_000_000), "1.0 GB");
+        assert_eq!(fmt_scan_amount(2_500_000_000), "2.5 GB");
+
+        let mut small = LinuxAlignedBuf::alloc(100).unwrap();
+        assert_eq!((small.ptr as usize) % 4096, 0);
+        assert_eq!(small.as_mut_slice().len(), 4096);
+        assert!(small.as_mut_slice().iter().all(|&b| b == 0));
+
+        let mut larger = LinuxAlignedBuf::alloc(5000).unwrap();
+        assert_eq!((larger.ptr as usize) % 4096, 0);
+        assert_eq!(larger.as_mut_slice().len(), 8192);
+    }
+
+    #[test]
     fn parse_ext_superblock_block_size_validates_magic_and_shift() {
         assert!(parse_ext_superblock_block_size(&[0u8; 59]).is_none());
 
