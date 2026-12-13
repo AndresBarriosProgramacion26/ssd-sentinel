@@ -1533,7 +1533,7 @@ pub fn run_targeted_repair(
                     "Taze bloklara taşındı".to_string()
                 },
             )
-        } else if is_hdd && after_ms.is_none_or(|a| a > slow_ms) {
+        } else if is_hdd && hdd_needs_raw_remap(isolate_mode, r.dead_zone, after_ms, slow_ms) {
             needs_unmount_for_raw = true;
             (
                 "unmount_required",
@@ -1666,6 +1666,18 @@ pub fn run_targeted_repair(
         });
     }
     Ok(())
+}
+
+/// Whether a mounted-HDD region must be sent to the unmounted raw remap path.
+/// Dead zones are probed past `DEAD_ZONE_MARGIN`, so a fast probe there proves nothing
+/// about the failing edge; they (and explicit isolation requests) are never "verified".
+fn hdd_needs_raw_remap(
+    isolate_mode: bool,
+    dead_zone: bool,
+    after_ms: Option<f64>,
+    slow_ms: f64,
+) -> bool {
+    isolate_mode || dead_zone || after_ms.is_none_or(|a| a > slow_ms)
 }
 
 fn rewrite_file_atomic(p: &Path, meta: &std::fs::Metadata) -> Result<u64, String> {
@@ -2174,4 +2186,22 @@ fn run_unmounted_raw_repair(
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::hdd_needs_raw_remap;
+
+    #[test]
+    fn hdd_dead_zone_or_isolation_is_never_verified_healthy() {
+        // Fast probe past the dead-zone margin must not hide the failing edge.
+        assert!(hdd_needs_raw_remap(false, true, Some(1.0), 80.0));
+        assert!(hdd_needs_raw_remap(true, false, Some(1.0), 80.0));
+        // Unreadable or slow regions still need the raw path.
+        assert!(hdd_needs_raw_remap(false, false, None, 80.0));
+        assert!(hdd_needs_raw_remap(false, false, Some(80.1), 80.0));
+        // Only a fast, ordinary region on a normal run counts as verified.
+        assert!(!hdd_needs_raw_remap(false, false, Some(80.0), 80.0));
+        assert!(!hdd_needs_raw_remap(false, false, Some(3.0), 80.0));
+    }
 }
