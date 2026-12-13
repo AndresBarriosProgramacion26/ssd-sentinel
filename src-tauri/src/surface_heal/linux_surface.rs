@@ -1272,6 +1272,16 @@ fn remap_raw_hdd_span(
     Ok(out)
 }
 
+/// Maps a partition-relative byte span `[rel_start, rel_start + byte_len)` to overlapping
+/// NTFS `(start_lcn, cluster_count)`, preserving straddling tail clusters when `cluster_bytes > 4096`.
+fn byte_span_to_cluster_span(rel_start: u64, byte_len: u64, cluster_bytes: u64) -> (u64, u64) {
+    let csize = cluster_bytes.max(1);
+    let start_lcn = rel_start / csize;
+    let end_lcn = rel_start.saturating_add(byte_len).div_ceil(csize);
+    let count = end_lcn.saturating_sub(start_lcn).max(1);
+    (start_lcn, count)
+}
+
 pub fn run_targeted_repair(
     core: &Core,
     request: &JobRequest,
@@ -1388,9 +1398,11 @@ pub fn run_targeted_repair(
             let spans: Vec<(u64, u64)> = regions
                 .iter()
                 .map(|r| {
-                    let s = r.lcn * cluster / map.boot.cluster_bytes;
-                    let c = (r.clusters * cluster).div_ceil(map.boot.cluster_bytes);
-                    (s, c)
+                    byte_span_to_cluster_span(
+                        r.lcn.saturating_mul(cluster),
+                        r.clusters.saturating_mul(cluster),
+                        map.boot.cluster_bytes,
+                    )
                 })
                 .collect();
             Some(map.classify_spans(&mut reader, &spans, &core.job_cancel))
@@ -1852,8 +1864,11 @@ fn run_unmounted_raw_repair(
                         let clamped_e = r_start
                             .saturating_add(r_len)
                             .min(p_start.saturating_add(*p_len));
-                        let lcn = (clamped_s - *p_start) / csize;
-                        let cnt = (clamped_e - clamped_s).div_ceil(csize).max(1);
+                        let (lcn, cnt) = byte_span_to_cluster_span(
+                            clamped_s.saturating_sub(*p_start),
+                            clamped_e.saturating_sub(clamped_s),
+                            csize,
+                        );
                         part_region_indices.push(r_idx);
                         spans.push((lcn, cnt));
                     }
@@ -2228,6 +2243,16 @@ fn run_unmounted_raw_repair(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_span_to_cluster_span_covers_straddling_end_clusters() {
+        // 8 KiB span starting at 60 KiB on a 64 KiB NTFS cluster volume straddles LCN 0 and 1.
+        assert_eq!(byte_span_to_cluster_span(61440, 8192, 65536), (0, 2));
+        // Aligned span on 4 KiB clusters stays exact.
+        assert_eq!(byte_span_to_cluster_span(8192, 12288, 4096), (2, 3));
+        // Zero-length probe still covers at least 1 cluster.
+        assert_eq!(byte_span_to_cluster_span(8192, 0, 4096), (2, 1));
+    }
 
     #[test]
     fn align_remap_bounds_handles_unaligned_and_overflow_bounds() {
