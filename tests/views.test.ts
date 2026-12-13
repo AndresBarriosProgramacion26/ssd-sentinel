@@ -25,7 +25,7 @@ import { describeOptimization, optimizeApiFor, renderDryRunBox, safeImageDataUrl
 import { optimizeView } from "../src/views/optimize.ts";
 import { overviewView } from "../src/views/overview.ts";
 import { performanceView } from "../src/views/performance.ts";
-import { activeRecoveryTab, recoveryScanDetails } from "../src/views/recovery.ts";
+import { activeRecoveryTab, recoveryAppsPanel, recoveryScanDetails } from "../src/views/recovery.ts";
 import { header, navigation } from "../src/views/shell.ts";
 import { smartView } from "../src/views/smart.ts";
 import { isPinpointEngine, surfaceView } from "../src/views/surface.ts";
@@ -805,5 +805,56 @@ test("overviewView clamps health and volume percentages and escapes alert level 
   assert.ok(html.includes("<b>0%</b>"));
   assert.ok(html.includes('class="notice-row warning&quot;&gt;&lt;script&gt;alert(3)&lt;/script&gt;"'));
   assert.ok(!html.includes("<script>alert(3)</script>"));
+  setLang("tr");
+});
+
+test("recoveryAppsPanel formats NaN confidence safely and escapes status class", () => {
+  setLang("en");
+  const d = sampleDisk();
+  const job: Job = {
+    id: "rec-nan",
+    kind: "recovery",
+    disk_id: d.id,
+    model: d.model,
+    letter: "C",
+    started_at: "2026-12-10T10:00:00Z",
+    status: "completed",
+    progress: 100,
+    phase: "Tamamlandı",
+    blocks: [],
+    damaged_files: [],
+    deleted_apps: [
+      {
+        name: "App<script>alert(4)</script>",
+        publisher: "Pub",
+        exe_path: "C:\\Program Files\\App\\app.exe",
+        install_dir: "C:\\Program Files\\App",
+        drive_letter: "C",
+        category: "Uygulama",
+        icon_source: "",
+        sources: ["Prefetch"],
+        run_count: 1200,
+        last_run_at: null,
+        confidence: Number.NaN,
+        recovery_status: 'full_restore"><script>x</script>' as "full_restore",
+        winget_hint: "",
+        appdata_paths: [],
+      },
+    ],
+  };
+  const html = recoveryAppsPanel({
+    job,
+    state: sampleState(),
+    pending: false,
+    appSearch: "",
+    appFilter: "all",
+    recoveryPages: { files: 1, apps: 1 },
+  });
+  assert.ok(html.includes("—% confidence"));
+  assert.ok(!html.includes("NaN% confidence"));
+  assert.ok(html.includes("Launched 1,200x"));
+  assert.ok(html.includes('app-status-reinstall_only'));
+  assert.ok(html.includes("App&lt;script&gt;alert(4)&lt;/script&gt;"));
+  assert.ok(!html.includes("<script>alert(4)</script>"));
   setLang("tr");
 });

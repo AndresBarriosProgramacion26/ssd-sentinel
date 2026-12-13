@@ -185,7 +185,7 @@ export function recoveryAppsPanel({
                     ? `<button type="button" class="button compact primary app-primary-btn" data-restore-job="${e(job.id)}" data-restore-id="${e(app.recoverable_item_id)}" ${state?.source !== "live" || pending ? "disabled" : ""}>${icon("recover")}<span>${L("Kurulumu Kurtar", "Recover Installer", lang)}</span></button>`
                     : `<button type="button" class="button compact accent-outline app-primary-btn" data-copy-winget="${e(app.winget_hint)}">${icon("copy")}<span>${L("Winget Komutunu Kopyala", "Copy Winget Command", lang)}</span></button>`;
               const evKey = `app-ev:${app.name}:${app.exe_path}`;
-              return `<article class="app-bundle-card app-status-${st}">
+              return `<article class="app-bundle-card app-status-${e(st)}">
                 <div class="app-card-head">
                   <div class="app-card-title">
                     <strong>${e(app.name)}</strong>
@@ -198,12 +198,12 @@ export function recoveryAppsPanel({
                 </div>
                 <div class="app-status-row">
                   <span class="pill app-status-badge ${statusCls}">${e(statusLabel)}</span>
-                  <span class="app-conf-meta">${L(`%${app.confidence} güven`, `${app.confidence}% confidence`, lang)}</span>
+                  <span class="app-conf-meta">${L(`%${fmt(app.confidence)} güven`, `${fmt(app.confidence)}% confidence`, lang)}</span>
                 </div>
                 <div class="app-card-meta">
                   ${
                     app.run_count || app.last_run_at
-                      ? `<span>${icon("clock")}${app.run_count ? L(`${app.run_count} kez çalıştırıldı`, `Launched ${app.run_count}x`, lang) : ""}${app.run_count && app.last_run_at ? " · " : ""}${app.last_run_at ? `${L("Son", "Last", lang)}: ${date(app.last_run_at)}` : ""}</span>`
+                      ? `<span>${icon("clock")}${app.run_count ? L(`${fmt(app.run_count)} kez çalıştırıldı`, `Launched ${fmt(app.run_count)}x`, lang) : ""}${app.run_count && app.last_run_at ? " · " : ""}${app.last_run_at ? `${L("Son", "Last", lang)}: ${date(app.last_run_at)}` : ""}</span>`
                       : ""
                   }
                   <span>${icon("folder")}${e(appDataMeta)}</span>
