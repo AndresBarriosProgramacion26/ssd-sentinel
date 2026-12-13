@@ -60,6 +60,9 @@ export interface SurfaceViewProps {
   pending: boolean;
 }
 
+export const isPinpointEngine = (engine: unknown): boolean =>
+  typeof engine === "string" && engine.startsWith("pinpoint");
+
 export function diagnosisCard(
   diag: SurfaceDiagnosis,
   d: Disk,
@@ -252,8 +255,8 @@ export function surfaceView(props: SurfaceViewProps): string {
       ? String(state.job.options?.mode ?? "")
       : null;
   const hasPinpoint =
-    job?.repair_summary?.engine === "pinpoint" ||
-    surfaceHistory.some((j) => j.status === "completed" && j.repair_summary?.engine === "pinpoint");
+    isPinpointEngine(job?.repair_summary?.engine) ||
+    surfaceHistory.some((j) => j.status === "completed" && isPinpointEngine(j.repair_summary?.engine));
   const stepper = computeSurfaceStepper({
     hasFullScan: !!fullScanJob,
     hasDiagnosis: !!activeDiagnosis,
@@ -403,7 +406,7 @@ export function surfaceView(props: SurfaceViewProps): string {
     <div class="auto-budget">${icon("settings")}<div><strong>${L("Otomatik ayarlandı", "Auto-configured budget", lang)}</strong><small>${e(autoText)}</small></div></div>
     ${button("start-surface", startLabel, "play", "primary full", startDisabled)}<p class="form-hint">${e((mutatingSurface ? writeDisabledReasonFor(d, state) : disabledReasonFor(d, state)) || (needsAdmin && !state?.admin ? L("Bu seçenek için sağ üstten “Yönetici olarak aç”a basın.", "Click “Run as Admin” in the top bar for raw device access.", lang) : scanMapHint || L("Disk ısınırsa veya yeni hata çıkarsa işlem kendini otomatik yavaşlatır ya da durdurur.", "Built-in thermal & SMART guard pauses or halts automatically if temperature or errors spike.", lang)))}</p></article>
   <div class="surface-right-col">${
-    activeDiagnosis && rs?.engine !== "pinpoint"
+    activeDiagnosis && !isPinpointEngine(rs?.engine)
       ? diagnosisCard(activeDiagnosis, d, rs, fullScanJob, state, pending)
       : ""
   }<article class="card block-map-card"><div class="section-title"><div><h2>${L("200 Bölgeli Yüzey &amp; LBA Haritası", "200-Zone Surface &amp; LBA Map", lang)}</h2><p>${blocks.length ? `${blocks.length} ${L("bölge ölçüldü", "zones measured", lang)}` : L("200 bölge · sonuç bekleniyor", "200 zones · awaiting scan", lang)}</p></div>${job ? button("export-surface", L("Rapor", "Export", lang), "export", "compact") : pill(L("NOKTA ATIŞI", "PINPOINT ENGINE", lang), "ok")}</div><div class="block-grid" role="group" aria-label="${L("Bölge ve dosya gecikme haritası", "Surface latency zone map", lang)}">${Array.from(
@@ -432,8 +435,8 @@ export function surfaceView(props: SurfaceViewProps): string {
         )}</div>`
       : ""
   }${
-    rs?.engine === "pinpoint"
-      ? pinpointSummaryCard(rs, d, isHdd, selectedVol, volReady, qRec)
+    isPinpointEngine(rs?.engine)
+      ? pinpointSummaryCard(rs!, d, isHdd, selectedVol, volReady, qRec)
       : rs &&
           (rs.smart_before ||
             rs.zbr_profile ||

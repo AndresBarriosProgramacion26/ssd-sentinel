@@ -23,6 +23,7 @@ import { performanceView } from "../src/views/performance.ts";
 import { activeRecoveryTab, recoveryScanDetails } from "../src/views/recovery.ts";
 import { header, navigation } from "../src/views/shell.ts";
 import { smartView } from "../src/views/smart.ts";
+import { isPinpointEngine, surfaceView } from "../src/views/surface.ts";
 import { devWorkspaceCard, mergedTierMoves, smartTierResultBanner } from "../src/views/tiering.ts";
 import { quickOpenCard, toolsView } from "../src/views/tools.ts";
 import type { AppState, DevWorkspaceAnalysis, Disk, Event, History, Job, TierMoveRecord } from "../src/types.ts";
@@ -575,5 +576,52 @@ test("performanceView escapes backend performance error HTML", () => {
   });
   assert.ok(html.includes("&lt;img src=x onerror=alert(1)&gt;"));
   assert.ok(!html.includes("<img src=x onerror=alert(1)>"));
+  setLang("tr");
+});
+
+test("isPinpointEngine and surfaceView recognize Linux pinpoint repair engines", () => {
+  assert.equal(isPinpointEngine("pinpoint"), true);
+  assert.equal(isPinpointEngine("pinpoint-linux-mounted"), true);
+  assert.equal(isPinpointEngine("pinpoint-linux-raw"), true);
+  assert.equal(isPinpointEngine("legacy"), false);
+  assert.equal(isPinpointEngine(undefined), false);
+  assert.equal(isPinpointEngine(null), false);
+
+  setLang("en");
+  const d = sampleDisk();
+  const job: Job = {
+    id: "surf-linux-pinpoint",
+    kind: "surface",
+    disk_id: d.id,
+    model: d.model,
+    letter: "/mnt/data",
+    started_at: "2026-12-10T10:00:00Z",
+    status: "completed",
+    progress: 100,
+    phase: "Tamamlandı",
+    blocks: [],
+    damaged_files: [],
+    options: { mode: "magnetic_refresh", size_mib: 256 },
+    repair_summary: {
+      engine: "pinpoint-linux-mounted",
+      scope: "Pinpoint Linux mounted repair",
+      healed: 2,
+      relocated_files: 1,
+      relocated_bytes: 4096,
+    },
+  };
+  const html = surfaceView({
+    disk: d,
+    state: sampleState({ platform: "linux" }),
+    letter: "/mnt/data",
+    job,
+    surfaceHistory: [job],
+    surfaceCheckpoint: null,
+    blockIndex: 0,
+    scan: { mode: "magnetic_refresh", size_mib: "auto" },
+    pending: false,
+  });
+  assert.ok(html.includes("pinpoint-summary"));
+  assert.ok(html.includes("Pinpoint repair summary"));
   setLang("tr");
 });
