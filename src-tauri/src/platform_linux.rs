@@ -1162,11 +1162,10 @@ pub fn is_block_device_rotational(device_path: &str) -> Option<bool> {
     .map(|v| v != 0)
 }
 
-/// Checks `/proc/self/mountinfo` to determine whether `mount_point` is currently mounted read-only.
-pub fn mount_is_read_only(mount_point: &str) -> Option<bool> {
-    let raw = fs::read_to_string("/proc/self/mountinfo").ok()?;
+fn mount_is_read_only_in_str(raw: &str, mount_point: &str) -> Option<bool> {
     let norm = mount_point.trim_end_matches('/');
     let target = if norm.is_empty() { "/" } else { norm };
+    let mut matched = None;
     for line in raw.lines() {
         let Some((left, right)) = line.split_once(" - ") else {
             continue;
@@ -1182,10 +1181,16 @@ pub fn mount_is_read_only(mount_point: &str) -> Option<bool> {
         if mp_cmp == target {
             let ro_vfs = lparts[5].split(',').any(|o| o == "ro");
             let ro_sb = rparts[2].split(',').any(|o| o == "ro");
-            return Some(ro_vfs || ro_sb);
+            matched = Some(ro_vfs || ro_sb);
         }
     }
-    None
+    matched
+}
+
+/// Checks `/proc/self/mountinfo` to determine whether `mount_point` is currently mounted read-only.
+pub fn mount_is_read_only(mount_point: &str) -> Option<bool> {
+    let raw = fs::read_to_string("/proc/self/mountinfo").ok()?;
+    mount_is_read_only_in_str(&raw, mount_point)
 }
 
 /// Lists all active mounts overlapping byte range `[offset, offset + len)` on `device_path`.
@@ -1480,5 +1485,31 @@ mod tests {
         assert!(ranges_overlap(100, 50, 120, 10));
         assert!(ranges_overlap(120, 10, 100, 50));
         assert!(!ranges_overlap(200, 10, 100, 50));
+    }
+
+    #[test]
+    fn mount_is_read_only_in_str_honors_topmost_stacked_mount() {
+        let mountinfo = "\
+25 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
+36 25 8:1 / /mnt/win\\040disk rw,relatime - ntfs3 /dev/sda1 rw
+37 36 8:1 / /mnt/win\\040disk ro,relatime - ntfs3 /dev/sda1 rw
+38 25 8:2 / /mnt/reverted ro,relatime - ext4 /dev/sda2 rw
+39 38 8:3 / /mnt/reverted rw,relatime - ext4 /dev/sda3 rw
+40 25 8:4 / /mnt/sbro rw,relatime - ext4 /dev/sda4 ro
+";
+        assert_eq!(mount_is_read_only_in_str(mountinfo, "/"), Some(false));
+        assert_eq!(
+            mount_is_read_only_in_str(mountinfo, "/mnt/win disk/"),
+            Some(true)
+        );
+        assert_eq!(
+            mount_is_read_only_in_str(mountinfo, "/mnt/reverted"),
+            Some(false)
+        );
+        assert_eq!(
+            mount_is_read_only_in_str(mountinfo, "/mnt/sbro"),
+            Some(true)
+        );
+        assert_eq!(mount_is_read_only_in_str(mountinfo, "/mnt/missing"), None);
     }
 }
