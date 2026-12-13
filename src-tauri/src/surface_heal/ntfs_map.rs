@@ -425,7 +425,8 @@ impl NtfsVolumeMap {
         }))
     }
 
-    /// Reads one 4 KiB page of `$Bitmap` at logical byte offset `page_off` (4K-aligned).
+    /// Reads one 4 KiB page of `$Bitmap` at logical byte offset `page_off` (4K-aligned),
+    /// spanning fragmented `$Bitmap` extents when a volume uses sub-4 KiB clusters.
     fn load_bitmap_page<R: ReadAt>(
         &mut self,
         reader: &mut R,
@@ -435,11 +436,22 @@ impl NtfsVolumeMap {
             if self.bitmap_cache.len() >= MAX_BITMAP_CACHE_PAGES {
                 self.bitmap_cache.clear();
             }
-            let (phys, avail) = translate_stream_offset(&self.boot, &self.bitmap_runs, page_off)
-                .ok_or_else(|| format!("$Bitmap sayfa ofseti {page_off} eşlenemedi."))?;
-            let to_read = (BITMAP_PAGE_BYTES as u64).min(avail) as usize;
+            let target_len = (BITMAP_PAGE_BYTES as u64)
+                .min(self.bitmap_size_bytes.saturating_sub(page_off))
+                as usize;
             let mut page = vec![0xFFu8; BITMAP_PAGE_BYTES]; // fail-closed default = allocated
-            read_aligned_exact(reader, phys, &mut page[..to_read])?;
+            let mut filled = 0usize;
+            while filled < target_len {
+                let cur_off = page_off + filled as u64;
+                let (phys, avail) = translate_stream_offset(&self.boot, &self.bitmap_runs, cur_off)
+                    .ok_or_else(|| format!("Failed to map $Bitmap stream offset {cur_off}."))?;
+                let to_read = (target_len - filled).min(avail as usize);
+                if to_read == 0 {
+                    break;
+                }
+                read_aligned_exact(reader, phys, &mut page[filled..filled + to_read])?;
+                filled += to_read;
+            }
             self.bitmap_cache.insert(page_off, page);
         }
         Ok(self.bitmap_cache[&page_off].as_slice())
@@ -954,5 +966,48 @@ mod tests {
         let mut rec2 = make_mft_record(true, false, 5, "ok.txt", None);
         rec2[56 + 20..56 + 22].copy_from_slice(&u16::MAX.to_le_bytes());
         assert!(parse_active_mft_record(&rec2, 11).is_none());
+    }
+
+    #[test]
+    fn load_bitmap_page_reads_fragmented_sub4k_runs() {
+        let part_start = 4096usize;
+        let cluster = 512usize;
+        let total_clusters = 8192u64;
+        let mut disk = vec![0u8; part_start + (total_clusters as usize) * cluster];
+
+        disk[part_start + 3..part_start + 11].copy_from_slice(b"NTFS    ");
+        disk[part_start + 11..part_start + 13].copy_from_slice(&512u16.to_le_bytes());
+        disk[part_start + 13] = 1; // 512-byte clusters
+        disk[part_start + 40..part_start + 48].copy_from_slice(&total_clusters.to_le_bytes());
+        disk[part_start + 48..part_start + 56].copy_from_slice(&8u64.to_le_bytes()); // $MFT at LCN 8
+        disk[part_start + 64] = (-10i8) as u8; // 1024-byte MFT records
+
+        // $MFT uses 64 clusters (32 KiB = 32 records) starting at LCN 8.
+        let mft_base = part_start + 8 * cluster;
+        let mft_run = encode_run_1b_len_2b_lcn(64, 8);
+        let rec0 = make_mft_record(true, false, 5, "$MFT", Some((&mft_run, 32 * 1024)));
+        disk[mft_base..mft_base + 1024].copy_from_slice(&rec0);
+
+        // Fragmented $Bitmap: 1 cluster (512B) at LCN 200, then 1 cluster (512B) at LCN 300.
+        let mut bm_run = Vec::new();
+        bm_run.extend_from_slice(&[0x21, 1]);
+        bm_run.extend_from_slice(&200u16.to_le_bytes());
+        bm_run.extend_from_slice(&[0x21, 1]);
+        bm_run.extend_from_slice(&100u16.to_le_bytes()); // +100 -> LCN 300
+        bm_run.push(0x00);
+        let rec6 = make_mft_record(true, false, 5, "$Bitmap", Some((&bm_run, 1024)));
+        disk[mft_base + 6 * 1024..mft_base + 7 * 1024].copy_from_slice(&rec6);
+
+        // In second fragment (LCN 300 -> bytes 512..1024), mark cluster 5001 (byte 625, bit 1) = 1
+        // while keeping cluster 5000 (byte 625, bit 0) = 0.
+        let frag2_off = part_start + 300 * cluster;
+        disk[frag2_off + (5001 / 8 - 512)] = 1 << (5001 % 8);
+
+        let mut reader = MemDisk(disk);
+        let mut map = NtfsVolumeMap::open(&mut reader, part_start as u64, total_clusters * 512)
+            .unwrap()
+            .unwrap();
+        assert!(!map.is_cluster_allocated(&mut reader, 5000).unwrap());
+        assert!(map.is_cluster_allocated(&mut reader, 5001).unwrap());
     }
 }
