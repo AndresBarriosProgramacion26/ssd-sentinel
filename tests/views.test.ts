@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { setLang } from "../src/i18n.ts";
 import {
   active,
+  button,
+  chart,
   date,
   disabledReasonFor,
   durationText,
   fmt,
   fmtBytes,
   fmtVolume,
+  jobHistory,
   jobProgress,
   optBtn,
   optRecordFor,
@@ -651,5 +654,48 @@ test("optimizeView heading escapes ampersand once without double-escaping", () =
   });
   assert.ok(html.includes("<h1>Storage policies &amp; tiering</h1>"));
   assert.ok(!html.includes("&amp;amp;"));
+  setLang("tr");
+});
+
+test("view helpers escape CSS classes, data attributes, and SVG colors", () => {
+  setLang("en");
+  const payload = 'x"><script>alert(1)</script>';
+  const escaped = "x&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;";
+
+  const p = pill("Warn", payload);
+  assert.ok(p.includes(`class="pill ${escaped}"`));
+  assert.ok(!p.includes("<script>"));
+
+  const b = button(payload, "Save", "check", payload);
+  assert.ok(b.includes(`data-action="${escaped}"`));
+  assert.ok(b.includes(`class="button ${escaped}"`));
+  assert.ok(!b.includes("<script>"));
+
+  const ob = optBtn("trim", "sys", "on", "Go", false, payload);
+  assert.ok(ob.includes(`class="button compact ${escaped}"`));
+  assert.ok(!ob.includes("<script>"));
+
+  const cSingle = chart([42], payload, "Single");
+  assert.ok(cSingle.includes(`stroke="${escaped}"`));
+  assert.ok(cSingle.includes(`fill="${escaped}"`));
+  assert.ok(!cSingle.includes("<script>"));
+
+  const job: Job = {
+    id: "j1",
+    kind: "surface",
+    disk_id: "nvme-1",
+    model: "Test",
+    letter: "C",
+    started_at: "2026-12-10T10:00:00Z",
+    status: "completed",
+    progress: 100,
+    phase: "Tamamlandı",
+    blocks: [],
+    damaged_files: [],
+  };
+  const h = jobHistory([job], payload);
+  assert.ok(h.includes(`data-kind="${escaped}"`));
+  assert.ok(h.includes(`data-action="export-${escaped}"`));
+  assert.ok(!h.includes("<script>"));
   setLang("tr");
 });

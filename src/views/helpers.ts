@@ -51,7 +51,7 @@ export const active = (job: Job | null | undefined) =>
   !!job && ["preparing", "running", "cancelling"].includes(job.status);
 
 export const pill = (label: string, type = "") =>
-  `<span class="pill ${type}">${e(label)}</span>`;
+  `<span class="pill ${e(type)}">${e(label)}</span>`;
 
 export const statusText = (s: string) =>
   ({
@@ -74,7 +74,7 @@ export const button = (
   cls = "",
   disabled = false,
 ) =>
-  `<button type="button" data-action="${action}" class="button ${cls}" ${disabled ? "disabled" : ""}>${icon(ico)}<span>${title}</span></button>`;
+  `<button type="button" data-action="${e(action)}" class="button ${e(cls)}" ${disabled ? "disabled" : ""}>${icon(ico)}<span>${title}</span></button>`;
 
 export function optRecordFor(state: AppState | null, key: string): OptimizationRecord | undefined {
   return state?.optimizations?.find((o) => o.key === key);
@@ -88,7 +88,7 @@ export function optBtn(
   disabled: boolean,
   cls = "quiet",
 ): string {
-  return `<button type="button" class="button compact ${cls}" data-opt-action="${e(action)}" data-opt-target="${e(target)}" data-opt-value="${e(value)}" ${disabled ? "disabled" : ""}>${e(label)}</button>`;
+  return `<button type="button" class="button compact ${e(cls)}" data-opt-action="${e(action)}" data-opt-target="${e(target)}" data-opt-value="${e(value)}" ${disabled ? "disabled" : ""}>${e(label)}</button>`;
 }
 
 export const empty = (title: string, detail: string, ico = "info") =>
@@ -118,7 +118,7 @@ export function chart(
     commands.push(`${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`);
     pen = true;
   });
-  return `<svg class="line-chart" viewBox="0 0 600 110" preserveAspectRatio="none" role="img" aria-label="${e(label)}"><path d="M0 25h600M0 55h600M0 90h600" class="chart-grid"/><path d="${commands.join(" ")}" stroke="${colour}" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/>${known.length === 1 ? `<circle cx="${x(known[0].i)}" cy="${y(known[0].v)}" r="3" fill="${colour}"/>` : ""}</svg>`;
+  return `<svg class="line-chart" viewBox="0 0 600 110" preserveAspectRatio="none" role="img" aria-label="${e(label)}"><path d="M0 25h600M0 55h600M0 90h600" class="chart-grid"/><path d="${commands.join(" ")}" stroke="${e(colour)}" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/>${known.length === 1 ? `<circle cx="${x(known[0].i)}" cy="${y(known[0].v)}" r="3" fill="${e(colour)}"/>` : ""}</svg>`;
 }
 
 export function heading(
@@ -280,5 +280,5 @@ export const blockStatus = (b: Block) =>
 
 export function jobHistory(jobs: Job[], kind: string): string {
   const lang = getLang();
-  return `<article class="card saved-jobs"><div class="section-title"><div><h2>${kind === "benchmark" ? L("Önceki hız testleri", "Previous benchmarks", lang) : L("Önceki doğrulamalar", "Previous surface scans", lang)}</h2><p>${L("Son 20 yerel sonuç", "Latest 20 local runs", lang)}</p></div>${button(`export-${kind}`, L("Dışa aktar", "Export", lang), "export", "compact", !jobs.length)}</div>${jobs.length ? `<div class="table-wrap"><table><thead><tr><th>${L("Tarih", "Date", lang)}</th><th>${L("Hedef", "Target", lang)}</th><th>${L("Durum", "Status", lang)}</th><th>${L("Mod", "Mode", lang)}</th><th></th></tr></thead><tbody>${jobs.map((j) => `<tr><td>${date(j.started_at)}</td><td>${e(fmtVolume(j.letter))} · ${e(j.model)}</td><td>${pill(statusText(j.status), j.status === "completed" ? "ok" : j.status === "failed" ? "warning" : "")}</td><td>${j.options?.profile === "slc" ? `SLC · ${e(j.options.write_budget_gib)} GiB` : e(j.options?.mode)}</td><td><button class="text-button" data-view-job="${e(j.id)}" data-kind="${kind}">${L("İncele", "Inspect", lang)} ${icon("arrow")}</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="inline-empty">${icon("history")}${L("Henüz kaydedilmiş bir test yok.", "No recorded runs yet.", lang)}</div>`}</article>`;
+  return `<article class="card saved-jobs"><div class="section-title"><div><h2>${kind === "benchmark" ? L("Önceki hız testleri", "Previous benchmarks", lang) : L("Önceki doğrulamalar", "Previous surface scans", lang)}</h2><p>${L("Son 20 yerel sonuç", "Latest 20 local runs", lang)}</p></div>${button(`export-${kind}`, L("Dışa aktar", "Export", lang), "export", "compact", !jobs.length)}</div>${jobs.length ? `<div class="table-wrap"><table><thead><tr><th>${L("Tarih", "Date", lang)}</th><th>${L("Hedef", "Target", lang)}</th><th>${L("Durum", "Status", lang)}</th><th>${L("Mod", "Mode", lang)}</th><th></th></tr></thead><tbody>${jobs.map((j) => `<tr><td>${date(j.started_at)}</td><td>${e(fmtVolume(j.letter))} · ${e(j.model)}</td><td>${pill(statusText(j.status), j.status === "completed" ? "ok" : j.status === "failed" ? "warning" : "")}</td><td>${j.options?.profile === "slc" ? `SLC · ${e(j.options.write_budget_gib)} GiB` : e(j.options?.mode)}</td><td><button class="text-button" data-view-job="${e(j.id)}" data-kind="${e(kind)}">${L("İncele", "Inspect", lang)} ${icon("arrow")}</button></td></tr>`).join("")}</tbody></table></div>` : `<div class="inline-empty">${icon("history")}${L("Henüz kaydedilmiş bir test yok.", "No recorded runs yet.", lang)}</div>`}</article>`;
 }
