@@ -711,3 +711,64 @@ test("clampPercent bounds progress values safely", () => {
   assert.equal(clampPercent(undefined), 0);
   assert.equal(clampPercent(null), 0);
 });
+
+test("surfaceView escapes block status class and formats diagnosis score and bad LBA numbers", () => {
+  setLang("en");
+  const d = sampleDisk();
+  const maliciousStatus = 'ok"><script>alert(1)</script>';
+  const job: Job = {
+    id: "surf-xss",
+    kind: "surface",
+    disk_id: d.id,
+    model: d.model,
+    letter: "C",
+    started_at: "2026-12-10T10:00:00Z",
+    status: "completed",
+    progress: 100,
+    phase: "Tamamlandı",
+    blocks: [
+      {
+        index: 0,
+        file: "test.bin",
+        offset_bytes: 0,
+        bytes: 4096,
+        latency_ms: 12.345,
+        mb_s: 120.5,
+        status: maliciousStatus as "ok",
+      },
+    ],
+    damaged_files: [],
+    options: { mode: "physical_scan", size_mib: 256 },
+    repair_summary: {
+      full_surface: true,
+      diagnosis: {
+        verdict: "attention",
+        score: Number.NaN,
+        title: "Test",
+        advice: "Check",
+        unreadable: 0,
+        weak: 0,
+        slow: 1,
+        dead_zones: 0,
+        recommended_mode: "magnetic_refresh",
+      },
+      bad_lbas: [{ lba: 123456, latency_ms: 210 }],
+    },
+  };
+  const html = surfaceView({
+    disk: d,
+    state: sampleState(),
+    letter: "C",
+    job,
+    surfaceHistory: [job],
+    surfaceCheckpoint: null,
+    blockIndex: 0,
+    scan: { mode: "physical_scan", size_mib: "auto" },
+    pending: false,
+  });
+  assert.ok(html.includes("class=\"block ok&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt; selected\""));
+  assert.ok(!html.includes("<script>alert(1)</script>"));
+  assert.ok(html.includes('<span class="diag-score">—<span>/100</span></span>'));
+  assert.ok(html.includes("LBA 123,456 (210ms)"));
+  setLang("tr");
+});

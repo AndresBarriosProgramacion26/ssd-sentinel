@@ -99,7 +99,7 @@ export function diagnosisCard(
   return `<div class="ai-diagnosis-card ${cardCls}">
     <div class="ai-diag-head">
       <div class="inline-actions"><span class="eyebrow">${L("YÜZEY TEŞHİS MOTORU", "SMART SURFACE DIAGNOSIS", lang)}</span>${pill(pillText, pillCls)}</div>
-      <span class="diag-score">${diag.score}<span>/100</span></span>
+      <span class="diag-score">${fmt(diag.score)}<span>/100</span></span>
     </div>
     <h3>${e(tDiag.title)}</h3>
     <p>${e(tDiag.advice)}</p>
@@ -413,7 +413,7 @@ export function surfaceView(props: SurfaceViewProps): string {
     { length: 200 },
     (_, i) => {
       const b = blocks.find((blk) => blk.index === i);
-      return `<button type="button" data-block="${i}" aria-label="${L("Örnek", "Zone", lang)} ${i + 1}: ${b ? blockStatus(b) : L("Ölçülmedi", "Not scanned", lang)}" class="block ${b?.status ?? "pending"} ${block?.index === i ? "selected" : ""}" title="${b ? e(blockStatus(b)) : L("Ölçülmedi", "Not scanned", lang)}" ${!b ? "disabled" : ""}>${b?.status === "bad" ? "×" : ""}</button>`;
+      return `<button type="button" data-block="${i}" aria-label="${L("Örnek", "Zone", lang)} ${i + 1}: ${e(b ? blockStatus(b) : L("Ölçülmedi", "Not scanned", lang))}" class="block ${e(b?.status ?? "pending")} ${block?.index === i ? "selected" : ""}" title="${b ? e(blockStatus(b)) : L("Ölçülmedi", "Not scanned", lang)}" ${!b ? "disabled" : ""}>${b?.status === "bad" ? "×" : ""}</button>`;
     },
   ).join("")}</div><div class="block-legend">${[
     ["fast", "<5 ms"],
@@ -426,7 +426,7 @@ export function surfaceView(props: SurfaceViewProps): string {
     .map(([cls, label]) => `<span><i class="${cls}"></i>${label}</span>`)
     .join(
       "",
-    )}</div>${jobProgress(job)}<div class="block-inspector">${block ? `<div><span class="eyebrow">${L("BÖLGE", "ZONE", lang)} #${block.index + 1}</span><h3>${blockStatus(block)}</h3><p class="mono">${e(translateBlockText(block.file, lang))}</p></div><dl><dt>${L("Gecikme", "Latency", lang)}</dt><dd>${fmt(block.latency_ms, 3)} ms</dd><dt>${L("Aktarım", "Speed", lang)}</dt><dd>${fmt(block.mb_s, 2)} ${L("MB/sn", "MB/s", lang)}</dd><dt>${L("Ofset", "Offset", lang)}</dt><dd>${fmtBytes(block.offset_bytes)}</dd><dt>${L("Boyut", "Size", lang)}</dt><dd>${fmtBytes(block.bytes)}</dd></dl>${block.error ? `<p class="error-text">${e(translateBlockText(block.error, lang))}</p>` : ""}` : `${icon("surface")}<div><h3>${L("Her bölgeyi ayrı inceleyin", "Inspect any zone", lang)}</h3><p>${L("Bir bölge veya LBA ölçüldüğünde hedefini, fiziksel ofsetini ve gecikmesini burada görebilirsiniz.", "Click any measured square to inspect its file target, byte offset, and latency.", lang)}</p></div>`}</div>${
+    )}</div>${jobProgress(job)}<div class="block-inspector">${block ? `<div><span class="eyebrow">${L("BÖLGE", "ZONE", lang)} #${block.index + 1}</span><h3>${e(blockStatus(block))}</h3><p class="mono">${e(translateBlockText(block.file, lang))}</p></div><dl><dt>${L("Gecikme", "Latency", lang)}</dt><dd>${fmt(block.latency_ms, 3)} ms</dd><dt>${L("Aktarım", "Speed", lang)}</dt><dd>${fmt(block.mb_s, 2)} ${L("MB/sn", "MB/s", lang)}</dd><dt>${L("Ofset", "Offset", lang)}</dt><dd>${fmtBytes(block.offset_bytes)}</dd><dt>${L("Boyut", "Size", lang)}</dt><dd>${fmtBytes(block.bytes)}</dd></dl>${block.error ? `<p class="error-text">${e(translateBlockText(block.error, lang))}</p>` : ""}` : `${icon("surface")}<div><h3>${L("Her bölgeyi ayrı inceleyin", "Inspect any zone", lang)}</h3><p>${L("Bir bölge veya LBA ölçüldüğünde hedefini, fiziksel ofsetini ve gecikmesini burada görebilirsiniz.", "Click any measured square to inspect its file target, byte offset, and latency.", lang)}</p></div>`}</div>${
     hasThroughput
       ? `<div class="zbr-card"><div class="section-title"><div><h3>${L("ZBR Platter Hız Eğrisi (Dış İz → İç İz)", "Surface Speed Profile (Outer → Inner Track)", lang)}</h3><p>${L("Okuma kararlılığı ve iç iz düşüş analizi", "Sequential read consistency & inner-track dropoff", lang)}</p></div>${zbr?.outer_mb_s != null ? `<div class="inline-actions">${pill(`${L("Dış", "Outer", lang)}: ${fmt(zbr.outer_mb_s, 1)} ${L("MB/sn", "MB/s", lang)}`, "ok")}${pill(`${L("İç", "Inner", lang)}: ${fmt(zbr.inner_mb_s, 1)} ${L("MB/sn", "MB/s", lang)}`)}${zbr.drop_percent != null ? pill(L(`Düşüş: %${fmt(zbr.drop_percent, 1)}`, `Drop: ${fmt(zbr.drop_percent, 1)}%`, lang), zbr.tail_degraded ? "warning" : "") : ""}</div>` : ""}</div>${chart(
           Array.from({ length: 200 }, (_, i) => blocks.find((b) => b.index === i)?.mb_s ?? null),
@@ -460,7 +460,7 @@ export function surfaceView(props: SurfaceViewProps): string {
              }
              ${
                rs.bad_lbas?.length
-                 ? `<div class="bad-lba-list"><strong>${L("Kararsız / Yavaş Fiziksel LBA'lar:", "Unstable / Slow Physical LBAs:", lang)}</strong><p class="mono">${rs.bad_lbas.slice(0, 12).map((x) => `LBA ${x.lba}${x.latency_ms != null ? ` (${fmt(x.latency_ms, 0)}ms)` : " (ERR)"}`).join(" · ")}</p></div>`
+                 ? `<div class="bad-lba-list"><strong>${L("Kararsız / Yavaş Fiziksel LBA'lar:", "Unstable / Slow Physical LBAs:", lang)}</strong><p class="mono">${rs.bad_lbas.slice(0, 12).map((x) => `LBA ${fmt(x.lba)}${x.latency_ms != null ? ` (${fmt(x.latency_ms, 0)}ms)` : " (ERR)"}`).join(" · ")}</p></div>`
                  : ""
              }
              ${
