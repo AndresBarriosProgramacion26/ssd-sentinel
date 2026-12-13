@@ -772,3 +772,38 @@ test("surfaceView escapes block status class and formats diagnosis score and bad
   assert.ok(html.includes("LBA 123,456 (210ms)"));
   setLang("tr");
 });
+
+test("overviewView clamps health and volume percentages and escapes alert level classes", () => {
+  setLang("en");
+  const d = sampleDisk();
+  d.health.percent = 150;
+  d.volumes = [
+    {
+      letter: "D",
+      label: "Over",
+      filesystem: "NTFS",
+      size_bytes: 100,
+      free_bytes: 250,
+    },
+  ];
+  d.alerts = [
+    {
+      code: "bad",
+      level: 'warning"><script>alert(3)</script>',
+      title: "Warn",
+      detail: "Detail",
+    },
+  ];
+  const html = overviewView({
+    disk: d,
+    state: sampleState({ disks: [d] }),
+    history: [],
+    healthForecast: null,
+  });
+  assert.ok(html.includes("<strong>100<small>%</small></strong>"));
+  assert.ok(html.includes('stroke-dashoffset="0"'));
+  assert.ok(html.includes("<b>0%</b>"));
+  assert.ok(html.includes('class="notice-row warning&quot;&gt;&lt;script&gt;alert(3)&lt;/script&gt;"'));
+  assert.ok(!html.includes("<script>alert(3)</script>"));
+  setLang("tr");
+});

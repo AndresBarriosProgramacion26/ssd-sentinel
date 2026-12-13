@@ -8,7 +8,17 @@ import {
 } from "../i18n.ts";
 import type { AppState, Disk, HealthForecast, History } from "../types";
 import { escape as e, formatInterface } from "../ui.ts";
-import { chart, date, fmt, fmtBytes, fmtVolume, heading, metricCard, pill } from "./helpers.ts";
+import {
+  chart,
+  clampPercent,
+  date,
+  fmt,
+  fmtBytes,
+  fmtVolume,
+  heading,
+  metricCard,
+  pill,
+} from "./helpers.ts";
 
 export interface OverviewViewProps {
   disk: Disk;
@@ -133,7 +143,7 @@ export function startGuide(d: Disk, status: string): string {
 export function overviewView(props: OverviewViewProps): string {
   const { disk: d, state, history, healthForecast } = props;
   const lang = getLang();
-  const health = d.health.percent;
+  const health = d.health.percent === null ? null : clampPercent(d.health.percent);
   const warnings = d.alerts.filter((a) => a.level !== "info");
   const c =
     d.health.status === "critical"
@@ -143,7 +153,7 @@ export function overviewView(props: OverviewViewProps): string {
         : "ok";
   const capacity = d.volumes.reduce((n, v) => n + (v.size_bytes ?? 0), 0),
     free = d.volumes.reduce((n, v) => n + (v.free_bytes ?? 0), 0);
-  const used = capacity ? Math.round((1 - free / capacity) * 100) : null;
+  const used = capacity ? clampPercent((1 - free / capacity) * 100) : null;
   const ifaceLabel = d.interface
     ? formatInterface(d.interface, d.type)
     : L("Arayüz bilgisi yok", "No interface reported");
@@ -176,7 +186,7 @@ export function overviewView(props: OverviewViewProps): string {
             .slice(0, 3)
             .map(
               (a) =>
-                `<div class="notice-row ${a.level}"><span class="notice-icon">${icon("alert")}</span><div><strong>${e(a.title)}</strong><p>${e(a.detail)}</p></div></div>`,
+                `<div class="notice-row ${e(a.level)}"><span class="notice-icon">${icon("alert")}</span><div><strong>${e(a.title)}</strong><p>${e(a.detail)}</p></div></div>`,
             )
             .join("")
         : `<div class="all-clear">${icon("check")}<div><strong>${L("Etkin sağlık uyarısı yok", "No active health warnings")}</strong><p>${L("Düzenli yedek ve izleme ile devam edin.", "Maintain regular backups and monitoring.")}</p></div></div>`
@@ -187,7 +197,7 @@ export function overviewView(props: OverviewViewProps): string {
             .map((v) => {
               const used =
                 v.size_bytes && v.free_bytes !== null
-                  ? Math.round((1 - v.free_bytes / v.size_bytes) * 100)
+                  ? clampPercent((1 - v.free_bytes / v.size_bytes) * 100)
                   : null;
               return `<div class="volume"><span class="volume-letter">${e(fmtVolume(v.letter))}</span><div><strong>${e(v.label || L("Yerel Disk", "Local Disk"))}<small>${e(v.filesystem)}</small></strong><div class="volume-track"><span style="width:${used ?? 0}%" class="${used !== null && used > 90 ? "warning" : ""}"></span></div><p>${fmtBytes(v.free_bytes)} ${L("boş", "free")} <span>/ ${fmtBytes(v.size_bytes)}</span></p></div><b>${used === null ? "—" : used + "%"}</b></div>`;
             })
