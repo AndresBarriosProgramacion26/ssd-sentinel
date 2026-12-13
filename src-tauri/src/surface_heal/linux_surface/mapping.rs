@@ -237,3 +237,59 @@ pub(super) fn byte_span_to_cluster_span(
     let count = end_lcn.saturating_sub(start_lcn).max(1);
     (start_lcn, count)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct MemReader(Vec<u8>);
+
+    impl ReadAt for MemReader {
+        fn read_at(&mut self, offset: u64, out: &mut [u8]) -> Result<usize, String> {
+            let Ok(off) = usize::try_from(offset) else {
+                return Ok(0);
+            };
+            if off >= self.0.len() {
+                return Ok(0);
+            }
+            let n = out.len().min(self.0.len() - off);
+            out[..n].copy_from_slice(&self.0[off..off + n]);
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn detect_ext_block_size_handles_aligned_unaligned_and_truncated_images() {
+        for (part_start, log_bs, expected) in [
+            (4096u64, 0u32, Some(1024)),
+            (4096u64, 1u32, Some(2048)),
+            (4096u64, 2u32, Some(4096)),
+            (512u64, 2u32, Some(4096)),
+        ] {
+            let mut img = vec![0u8; part_start as usize + 2048];
+            let sb = part_start as usize + 1024;
+            img[sb + 56..sb + 58].copy_from_slice(&0xEF53u16.to_le_bytes());
+            img[sb + 24..sb + 28].copy_from_slice(&log_bs.to_le_bytes());
+            let mut reader = MemReader(img);
+            assert_eq!(detect_ext_block_size(&mut reader, part_start), expected);
+        }
+
+        let mut no_magic = MemReader(vec![0u8; 8192]);
+        assert_eq!(detect_ext_block_size(&mut no_magic, 4096), None);
+
+        let mut truncated = MemReader(vec![0u8; 4096 + 1500]);
+        assert_eq!(detect_ext_block_size(&mut truncated, 4096), None);
+    }
+
+    #[test]
+    fn mapping_helpers_clamp_zero_inputs_and_saturate_max_bounds() {
+        assert_eq!(byte_span_to_cluster_span(0, 0, 0), (0, 1));
+        assert_eq!(
+            byte_span_to_cluster_span(u64::MAX, 4096, 4096),
+            (u64::MAX / 4096, 1)
+        );
+
+        assert_eq!(compute_zone_bounds(4096, 0, 0, 0, 0), (4096, 4096));
+        assert_eq!(compute_zone_bounds(8192, 0, 200, 10, 4096), (8192, 8192));
+    }
+}
