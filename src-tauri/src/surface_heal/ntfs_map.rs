@@ -215,10 +215,9 @@ fn extract_primary_data_runs(record: &[u8], cluster_bytes: u64) -> Option<(Vec<(
             if attr_off + run_off <= attr_off + attr_len {
                 let runs = decode_ntfs_data_runs(&buf[attr_off + run_off..attr_off + attr_len]);
                 if !runs.is_empty() {
-                    let alloc_bytes: u64 = runs
-                        .iter()
-                        .map(|(_, c)| c.saturating_mul(cluster_bytes))
-                        .sum();
+                    let alloc_bytes: u64 = runs.iter().fold(0u64, |acc, (_, c)| {
+                        acc.saturating_add(c.saturating_mul(cluster_bytes))
+                    });
                     let size = if real_size > 0 && real_size <= alloc_bytes {
                         real_size
                     } else {
@@ -911,5 +910,20 @@ mod tests {
         let mut disk = MemDisk(vec![0u8; 64 * 1024]);
         let res = NtfsVolumeMap::open(&mut disk, 0, 64 * 1024).unwrap();
         assert!(res.is_none());
+    }
+
+    #[test]
+    fn extract_primary_data_runs_saturates_huge_run_allocation() {
+        let mut runs = Vec::new();
+        for lcn_delta in [1u8, 2u8] {
+            runs.push(0x18); // 8-byte cluster count + 1-byte LCN delta
+            runs.extend_from_slice(&(u64::MAX / 4096).to_le_bytes());
+            runs.push(lcn_delta);
+        }
+        runs.push(0x00);
+        let rec = make_mft_record(true, false, 5, "huge.bin", Some((&runs, 0)));
+        let (parsed_runs, size) = extract_primary_data_runs(&rec, 4096).unwrap();
+        assert_eq!(parsed_runs.len(), 2);
+        assert_eq!(size, u64::MAX);
     }
 }
