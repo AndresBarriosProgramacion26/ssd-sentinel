@@ -502,4 +502,43 @@ mod tests {
         assert!(html.contains("VISIBLE1234SERIAL"));
         assert!(html.contains("1.0 TB"));
     }
+
+    #[test]
+    fn redact_value_handles_identifiers_paths_arrays_and_fmt_bytes_edge_cases() {
+        let mut payload = json!({
+            "source_path": "/home/alice/secret-dir",
+            "target_path": "",
+            "wwn_hex": "0x5002538e40123456",
+            "nvme_eui64": "eui.0025388a11001234",
+            "nvme_nguid": "0025388a1100123400000001",
+            "nguid": "abcd",
+            "eui64": 12345,
+            "unique_ids": ["SERIAL-ONE-99", null, 777],
+            "nested": {
+                "target_path": "/mnt/archive/item"
+            }
+        });
+        redact_value(&mut payload);
+
+        assert_eq!(payload["source_path"], "[redacted]");
+        assert_eq!(payload["target_path"], "");
+        assert_eq!(payload["nested"]["target_path"], "[redacted]");
+        assert_eq!(payload["wwn_hex"], "0x••••••••56");
+        assert_eq!(payload["nvme_eui64"], "eu••••••••34");
+        assert_eq!(payload["nvme_nguid"], "00••••••••01");
+        assert_eq!(payload["nguid"], "••••");
+        assert_eq!(payload["eui64"], "[redacted]");
+        assert_eq!(
+            payload["unique_ids"],
+            json!(["SE••••••••99", null, "[redacted]"])
+        );
+
+        assert_eq!(fmt_bytes(&json!(0)), "0.0 B");
+        assert_eq!(fmt_bytes(&json!(999)), "999.0 B");
+        assert_eq!(fmt_bytes(&json!(1_000_000_000_000u64)), "1.0 TB");
+        assert_eq!(fmt_bytes(&json!(true)), "—");
+        assert_eq!(fmt_bytes(&json!("-10")), "—");
+        assert_eq!(fmt_bytes(&json!("NaN")), "—");
+        assert_eq!(fmt_bytes(&json!("not-a-number")), "—");
+    }
 }
