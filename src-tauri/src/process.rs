@@ -50,18 +50,20 @@ pub fn run(
             .spawn()
             .map_err(|e| format!("{} başlatılamadı: {e}", program.display()))?,
     );
-    let deadline = Instant::now() + timeout;
+    let deadline = Instant::now().checked_add(timeout);
     let status = loop {
         if cancel.load(Ordering::SeqCst) {
             return Err(CANCELLED.into());
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err("İşlem zaman aşımına uğradı; alt süreç durduruldu.".into());
         }
-        if out.metadata().map_err(|e| e.to_string())?.len()
-            + errors.metadata().map_err(|e| e.to_string())?.len()
-            > 8 * 1024 * 1024
-        {
+        let total_bytes = out
+            .metadata()
+            .map_err(|e| e.to_string())?
+            .len()
+            .saturating_add(errors.metadata().map_err(|e| e.to_string())?.len());
+        if total_bytes > 8 * 1024 * 1024 {
             return Err("Süreç çıktısı 8 MiB sınırını aştı.".into());
         }
         if let Some(status) = child.0.try_wait().map_err(|e| e.to_string())? {
@@ -79,6 +81,9 @@ pub fn run(
         file.take(8 * 1024 * 1024 + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
+        if bytes.len() > 8 * 1024 * 1024 {
+            return Err("Output exceeded 8 MiB limit.".into());
+        }
         Ok(String::from_utf8_lossy(&bytes)
             .trim_start_matches('\u{feff}')
             .to_owned())
@@ -88,4 +93,50 @@ pub fn run(
         stdout: read(&mut out)?,
         stderr: read(&mut errors)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn run_captures_stdout_stderr_and_respects_cancel_timeout_and_duration_max() {
+        let sh = Path::new("/bin/sh");
+        let cancel = AtomicBool::new(false);
+        let ok = run(
+            sh,
+            &["-c".into(), "printf out; printf err >&2".into()],
+            Duration::from_secs(5),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(ok.code, 0);
+        assert_eq!(ok.stdout, "out");
+        assert_eq!(ok.stderr, "err");
+
+        let cancelled_flag = AtomicBool::new(true);
+        let canceled_err = run(
+            sh,
+            &["-c".into(), "true".into()],
+            Duration::from_secs(5),
+            &cancelled_flag,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(canceled_err, CANCELLED);
+
+        let timeout_err = run(
+            sh,
+            &["-c".into(), "sleep 5".into()],
+            Duration::from_millis(100),
+            &cancel,
+        )
+        .err()
+        .unwrap();
+        assert!(timeout_err.contains("zaman aşımına"), "err: {timeout_err}");
+
+        let max_ok = run(sh, &["-c".into(), "true".into()], Duration::MAX, &cancel).unwrap();
+        assert_eq!(max_ok.code, 0);
+    }
 }
