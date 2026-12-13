@@ -1148,4 +1148,33 @@ mod tests {
         // Trailing odd byte is safely ignored by as_chunks::<2>().
         assert_eq!(decode_utf16le_slice(b"X\0\xFF"), "X");
     }
+
+    #[test]
+    fn reconstruct_posix_path_handles_root_nesting_orphans_and_cycles() {
+        let mut dirs = HashMap::new();
+        dirs.insert(20, (5, "Users".to_string()));
+        dirs.insert(21, (20, "omer".to_string()));
+        dirs.insert(30, (99, "orphan_sub".to_string())); // parent 99 missing
+        dirs.insert(40, (40, "self_loop".to_string()));
+        dirs.insert(50, (51, "cycle_a".to_string()));
+        dirs.insert(51, (50, "cycle_b".to_string()));
+
+        assert_eq!(reconstruct_posix_path(5, "root.bin", &dirs), "root.bin");
+        assert_eq!(
+            reconstruct_posix_path(21, "notes.txt", &dirs),
+            "Users/omer/notes.txt"
+        );
+        assert_eq!(
+            reconstruct_posix_path(30, "lost.dat", &dirs),
+            ".../orphan_sub/lost.dat"
+        );
+        assert_eq!(
+            reconstruct_posix_path(40, "x.bin", &dirs),
+            ".../self_loop/x.bin"
+        );
+        assert_eq!(
+            reconstruct_posix_path(50, "y.bin", &dirs),
+            ".../cycle_b/cycle_a/y.bin"
+        );
+    }
 }
