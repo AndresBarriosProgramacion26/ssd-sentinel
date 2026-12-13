@@ -1104,6 +1104,13 @@ fn classify_remap_4k_result(res: &Value) -> Remap4kOutcome {
     }
 }
 
+fn align_remap_bounds(disk_off: u64, total_len: u64) -> (u64, u64) {
+    let start = disk_off & !4095u64;
+    let raw_end = disk_off.saturating_add(total_len);
+    let end = raw_end.div_ceil(4096).checked_mul(4096).unwrap_or(!4095u64);
+    (start, end)
+}
+
 fn remap_raw_hdd_span(
     core: &Core,
     device: &str,
@@ -1121,8 +1128,7 @@ fn remap_raw_hdd_span(
         dead_offsets: Vec::new(),
         errors: Vec::new(),
     };
-    let start = disk_off & !4095u64;
-    let end = disk_off.saturating_add(total_len).div_ceil(4096) * 4096;
+    let (start, end) = align_remap_bounds(disk_off, total_len);
     let mut pos = start;
     let mut consecutive_write_fails = 0u32;
     while pos < end {
@@ -2221,7 +2227,18 @@ fn run_unmounted_raw_repair(
 
 #[cfg(test)]
 mod tests {
-    use super::{classify_remap_4k_result, hdd_needs_raw_remap, json, to_off64, Remap4kOutcome};
+    use super::*;
+
+    #[test]
+    fn align_remap_bounds_handles_unaligned_and_overflow_bounds() {
+        assert_eq!(align_remap_bounds(4096, 4096), (4096, 8192));
+        assert_eq!(align_remap_bounds(5000, 4096), (4096, 12288));
+        assert_eq!(align_remap_bounds(4096, 0), (4096, 4096));
+        let (s, e) = align_remap_bounds(u64::MAX - 100, 4096);
+        assert_eq!(s, !4095u64);
+        assert_eq!(e, !4095u64);
+        assert_eq!(e % 4096, 0);
+    }
 
     #[test]
     fn classify_remap_4k_result_distinguishes_healed_slow_and_dead() {
