@@ -730,4 +730,106 @@ mod tests {
             Some(Path::new("/tmp/ssd-sentinel"))
         );
     }
+
+    #[test]
+    fn save_job_enforces_retention_cap_and_rejects_invalid_inputs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("jobs.sqlite3")).unwrap();
+
+        assert!(store
+            .save_job("unknown_kind", &json!({"id": "j1", "disk_id": "d1"}))
+            .is_err());
+        assert!(store
+            .save_job("surface", &json!({"disk_id": "d1"}))
+            .is_err());
+        assert!(store.save_job("surface", &json!({"id": "j1"})).is_err());
+        assert!(store.jobs("unknown_kind", None).is_err());
+
+        for i in 0..25 {
+            store
+                .save_job(
+                    "surface",
+                    &json!({
+                        "id": format!("job-{i:02}"),
+                        "disk_id": if i % 2 == 0 { "disk-a" } else { "disk-b" },
+                        "status": "completed",
+                        "index": i
+                    }),
+                )
+                .unwrap();
+        }
+
+        let all = store.jobs("surface", None).unwrap();
+        let arr = all.as_array().unwrap();
+        assert_eq!(arr.len(), 20);
+        // Ordered newest first; oldest 5 (00..04) were evicted by the retention cap.
+        assert_eq!(arr[0]["id"], "job-24");
+        assert_eq!(arr[19]["id"], "job-05");
+        assert_eq!(arr[0]["kind"], "surface");
+
+        let only_b = store.jobs("surface", Some("disk-b")).unwrap();
+        assert_eq!(only_b.as_array().unwrap().len(), 10);
+    }
+
+    #[test]
+    fn record_tier_move_validates_fields_directions_and_auto_timestamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("tier_val.sqlite3")).unwrap();
+
+        assert!(store.record_tier_move(&json!({})).is_err());
+        assert!(store
+            .record_tier_move(&json!({
+                "id": "m1",
+                "source_path": "",
+                "target_path": "/dst",
+                "source_letter": "C",
+                "target_letter": "D",
+                "direction": "to_hdd"
+            }))
+            .is_err());
+        assert!(store
+            .record_tier_move(&json!({
+                "id": "m1",
+                "source_path": "/src",
+                "target_path": "/dst",
+                "source_letter": "C",
+                "target_letter": "D",
+                "direction": "sideways"
+            }))
+            .is_err());
+
+        store
+            .record_tier_move(&json!({
+                "id": "m-ssd",
+                "source_path": "/mnt/hdd/proj",
+                "target_path": "/mnt/ssd/proj",
+                "source_letter": "/mnt/hdd",
+                "target_letter": "/mnt/ssd",
+                "is_dir": false,
+                "junction_created": false,
+                "size_bytes": 4096u64,
+                "file_count": 1u64,
+                "direction": "to_ssd"
+            }))
+            .unwrap();
+        store
+            .record_tier_move(&json!({
+                "id": "m-arch",
+                "source_path": "/mnt/ssd/old",
+                "target_path": "/mnt/arch/old",
+                "source_letter": "/mnt/ssd",
+                "target_letter": "/mnt/arch",
+                "direction": "to_archive",
+                "moved_at": "2026-12-01T00:00:00Z"
+            }))
+            .unwrap();
+
+        let got_ssd = store.get_tier_move("m-ssd").unwrap().unwrap();
+        assert_eq!(got_ssd["direction"], "to_ssd");
+        assert!(!got_ssd["moved_at"].as_str().unwrap().is_empty());
+        assert_eq!(
+            store.get_tier_move("m-arch").unwrap().unwrap()["direction"],
+            "to_archive"
+        );
+    }
 }
