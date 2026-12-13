@@ -476,3 +476,48 @@ pub fn trim_mount_point_local(mount_point: &str) -> Result<Value, String> {
         "mount_point": mount_point
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn raw_aligned_buf_is_page_aligned_zeroed_and_writable() {
+        for len in [4096usize, 8192usize] {
+            let mut buf = RawAlignedBuf::new_zeroed(len).unwrap();
+            let slice = buf.as_mut_slice(len);
+            assert_eq!(slice.len(), len);
+            assert_eq!((slice.as_ptr() as usize) % 4096, 0);
+            assert!(slice.iter().all(|&b| b == 0));
+            slice[0] = 0x5A;
+            slice[len - 1] = 0xA5;
+            assert_eq!(slice[0], 0x5A);
+            assert_eq!(slice[len - 1], 0xA5);
+        }
+    }
+
+    #[test]
+    fn ensure_fd_is_block_device_rejects_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("regular.img");
+        std::fs::write(&path, b"not a block device").unwrap();
+        let f = OpenOptions::new().read(true).open(&path).unwrap();
+        let err = ensure_fd_is_block_device(&f, &path.to_string_lossy()).unwrap_err();
+        assert!(err.contains("blok aygıtı değil"), "err: {err}");
+    }
+
+    #[test]
+    fn raw_io_helpers_reject_invalid_paths_and_bad_block_limits() {
+        assert!(query_block_device_size("/dev/mem").is_err());
+        assert!(query_block_device_size("/tmp/notdev").is_err());
+
+        assert!(read_raw_device_chunk("/dev/null", 0, 512, false, false).is_err());
+        assert!(read_raw_device_chunk("/dev/sda/../mem", 0, 512, false, false).is_err());
+
+        assert!(mark_ext_bad_blocks("/dev/mem", 4096, &[1]).is_err());
+        assert!(mark_ext_bad_blocks("/dev/sda1", 8192, &[1]).is_err());
+        assert!(mark_ext_bad_blocks("/dev/sda1", 4096, &[]).is_err());
+        let too_many = vec![0u64; 65537];
+        assert!(mark_ext_bad_blocks("/dev/sda1", 4096, &too_many).is_err());
+    }
+}
