@@ -43,3 +43,35 @@ pub fn parse_exporter_config(args: &[String]) -> Result<ExporterConfig, String> 
         once,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vecs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parse_exporter_config_handles_defaults_ipv6_and_validation_errors() {
+        let def = parse_exporter_config(&[]).unwrap();
+        assert_eq!(def.bind, "127.0.0.1:9477".parse::<SocketAddr>().unwrap());
+        assert_eq!(def.interval_secs, 30);
+        assert!(!def.once);
+
+        let v6 = parse_exporter_config(&vecs(&[
+            "--bind",
+            "[::1]:9900",
+            "--interval",
+            "15",
+            "--once",
+        ]))
+        .unwrap();
+        assert_eq!(v6.bind, "[::1]:9900".parse::<SocketAddr>().unwrap());
+        assert_eq!(v6.interval_secs, 15);
+        assert!(v6.once);
+
+        assert!(parse_exporter_config(&vecs(&["--bind", "not-an-addr"])).is_err());
+        assert!(parse_exporter_config(&vecs(&["--interval", "0"])).is_err());
+    }
+}
