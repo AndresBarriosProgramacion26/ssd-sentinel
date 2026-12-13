@@ -242,3 +242,55 @@ pub(super) fn pcie_ceiling_mb_s(gen: u64, width: u64) -> Option<u64> {
     };
     Some(per_lane.saturating_mul(width))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_swap_clean_ascii_and_synthesized_id_helpers_cover_edge_cases() {
+        assert_eq!(swap_byte_pairs(b"ABCD"), b"BADC");
+        assert_eq!(swap_byte_pairs(b"ABCDE"), b"BADCE");
+
+        assert_eq!(
+            bytes_to_clean_ascii(b"  SN1234 \0\0"),
+            Some("SN1234".into())
+        );
+        assert_eq!(bytes_to_clean_ascii(b"abc"), None);
+        assert_eq!(bytes_to_clean_ascii(b"SN\x01234"), None);
+
+        assert!(looks_like_synthesized_os_id(""));
+        assert!(looks_like_synthesized_os_id("0000-0000_0000"));
+        assert!(looks_like_synthesized_os_id("eui.0025-38B1-2345-6789"));
+        assert!(!looks_like_synthesized_os_id("S4EVNX0M123456"));
+    }
+
+    #[test]
+    fn hex_id_normalization_serial_variants_and_pcie_ceilings_work() {
+        assert_eq!(
+            normalize_hex_id("naa.5000C50012345678"),
+            Some("5000c50012345678".into())
+        );
+        assert_eq!(
+            normalize_hex_id("nguid.00112233445566778899aabbccddeeff"),
+            Some("00112233445566778899aabbccddeeff".into())
+        );
+        assert_eq!(normalize_hex_id("0000000000000000"), None);
+        assert_eq!(normalize_hex_id("not-hex-00112233"), None);
+
+        let variants = decode_serial_variants("4142434431323334");
+        assert!(variants.contains(&"ABCD1234".into()));
+        let odd_variants = decode_serial_variants("ABCDEFG12");
+        assert!(odd_variants.contains(&"ABCDEFG12".into()));
+        assert!(odd_variants.len() >= 2);
+
+        assert_eq!(pcie_ceiling_mb_s(1, 4), Some(1000));
+        assert_eq!(pcie_ceiling_mb_s(2, 4), Some(2000));
+        assert_eq!(pcie_ceiling_mb_s(3, 4), Some(3940));
+        assert_eq!(pcie_ceiling_mb_s(4, 4), Some(7876));
+        assert_eq!(pcie_ceiling_mb_s(5, 4), Some(15752));
+        assert_eq!(pcie_ceiling_mb_s(4, 0), Some(0));
+        assert_eq!(pcie_ceiling_mb_s(0, 4), None);
+        assert_eq!(pcie_ceiling_mb_s(99, 4), None);
+    }
+}
