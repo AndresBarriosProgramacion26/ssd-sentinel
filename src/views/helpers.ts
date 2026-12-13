@@ -236,10 +236,14 @@ export function volumeSelectFor(
   );
 }
 
+export function clampPercent(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 0;
+}
+
 export function jobProgress(job: Job | null): string {
   if (!job) return "";
-  const rawPct = Number(job.progress);
-  const pct = Number.isFinite(rawPct) ? Math.max(0, Math.min(100, Math.round(rawPct))) : 0;
+  const pct = clampPercent(job.progress);
   return `<div class="job-progress ${e(job.status)}"><div><span>${active(job) ? '<i class="live-dot"></i>' : icon(job.status === "completed" ? "check" : "info")}<strong>${e(statusText(job.status))}</strong></span><b>${pct}%</b></div><progress max="100" value="${pct}" aria-label="${L("İş ilerlemesi", "Job progress")}"></progress><p>${e(translateJobPhase(job.phase, getLang()))}</p>${job.error ? `<p class="error-text">${e(translateBackendError(job.error, getLang()))}</p>` : ""}${job.cleanup_error ? `<p class="error-text">${e(translateBackendError(job.cleanup_error, getLang()))}</p>` : ""}</div>`;
 }
 

@@ -5,6 +5,7 @@ import {
   active,
   button,
   chart,
+  clampPercent,
   date,
   disabledReasonFor,
   durationText,
@@ -698,4 +699,15 @@ test("view helpers escape CSS classes, data attributes, and SVG colors", () => {
   assert.ok(h.includes(`data-action="export-${escaped}"`));
   assert.ok(!h.includes("<script>"));
   setLang("tr");
+});
+
+test("clampPercent bounds progress values safely", () => {
+  assert.equal(clampPercent(-5), 0);
+  assert.equal(clampPercent(0), 0);
+  assert.equal(clampPercent(42.6), 43);
+  assert.equal(clampPercent(140), 100);
+  assert.equal(clampPercent(Number.NaN), 0);
+  assert.equal(clampPercent(Number.POSITIVE_INFINITY), 0);
+  assert.equal(clampPercent(undefined), 0);
+  assert.equal(clampPercent(null), 0);
 });
