@@ -553,4 +553,24 @@ mod tests {
         assert_eq!(prop_str_list(&props, "Tags"), vec!["a", "b"]);
         assert!(prop_str_list(&props, "Missing").is_empty());
     }
+
+    #[test]
+    fn kelvin_and_ata_helpers_enforce_strict_bounds_and_unit_fallbacks() {
+        assert_eq!(kelvin_to_celsius(150.0), None);
+        assert_eq!(kelvin_to_celsius(150.1), Some(-123));
+        assert_eq!(kelvin_to_celsius(499.9), Some(227));
+        assert_eq!(kelvin_to_celsius(500.0), None);
+        assert_eq!(kelvin_to_celsius(f64::NAN), None);
+        assert_eq!(kelvin_to_celsius(f64::INFINITY), None);
+
+        assert_eq!(ata_pretty_raw(5, i64::MIN, 1), 0);
+        assert_eq!(ata_pretty_raw(194, 273_150, 4), 0);
+        assert_eq!(ata_pretty_raw(194, 300_650, 4), 28);
+        assert_eq!(ata_pretty_raw(12, 777, 99), 777);
+        assert_eq!(ata_pretty_raw(9, 3_599_999, 2), 0);
+
+        assert_eq!(ata_when_failed(0, 1), "now");
+        assert_eq!(ata_when_failed(1, 0), "");
+        assert_eq!(ata_when_failed(50, -1), "");
+    }
 }
