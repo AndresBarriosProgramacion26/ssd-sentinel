@@ -23,6 +23,7 @@ import {
   writeDisabledReasonFor,
 } from "../src/views/helpers.ts";
 import { historyView } from "../src/views/history.ts";
+import { buildDevCleanDryRun, buildOptimizeDryRun } from "../src/views/dry_run.ts";
 import { describeOptimization, optimizeApiFor, renderDryRunBox, safeImageDataUrl } from "../src/views/modals.ts";
 import { autopilotHero, optimizeView } from "../src/views/optimize.ts";
 import { forecastCard, hasSurfaceSigns, overviewView, startGuide } from "../src/views/overview.ts";
@@ -1550,4 +1551,27 @@ test("fullScanEstimate, deepRecoveryEstimateFor, chart, and jobHistory handle ed
   assert.ok(benchHist.includes("SLC · 16 GiB"));
   assert.ok(benchHist.includes('data-view-job="b1"'));
   setLang("tr");
+});
+
+test("buildOptimizeDryRun and buildDevCleanDryRun produce localized manifests", () => {
+  setLang("en");
+  const optEn = buildOptimizeDryRun("write_cache", "0:C", "optimize:write_cache:0:C");
+  assert.equal(optEn.mode, "mutating");
+  assert.equal(optEn.target, "0:C");
+  assert.equal(optEn.apis, "IOCTL_DISK_GET/SET_CACHE_INFORMATION");
+  assert.ok(optEn.rollback.includes("SQLite optimizations table"));
+  assert.equal(optEn.confirmationToken, "optimize:write_cache:0:C");
+
+  const devEn = buildDevCleanDryRun("C:\\proj\\node_modules", 500_000, "tok-dev");
+  assert.equal(devEn.mode, "mutating");
+  assert.equal(devEn.target, "C:\\proj\\node_modules");
+  assert.ok(devEn.writeBudget?.includes("500 KB"));
+  assert.ok(devEn.writeBudget?.includes("Source code & .env protected"));
+  assert.ok(devEn.rollback.includes("npm / cargo / pip / uv"));
+
+  setLang("tr");
+  const optTr = buildOptimizeDryRun("ntfs_trim", "system", "optimize:ntfs_trim:system");
+  assert.ok(optTr.rollback.includes("SQLite optimizations tablosunda"));
+  const devTr = buildDevCleanDryRun("/tmp/target", 1_500_000, "tok-tr");
+  assert.ok(devTr.writeBudget?.includes("Kaynak kod ve .env korunur"));
 });
