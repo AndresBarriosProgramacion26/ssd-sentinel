@@ -25,7 +25,15 @@ import { describeOptimization, optimizeApiFor, renderDryRunBox, safeImageDataUrl
 import { autopilotHero, optimizeView } from "../src/views/optimize.ts";
 import { overviewView } from "../src/views/overview.ts";
 import { performanceView } from "../src/views/performance.ts";
-import { activeRecoveryTab, recoveryAppsPanel, recoveryScanDetails } from "../src/views/recovery.ts";
+import {
+  activeRecoveryTab,
+  recoveryAppsPanel,
+  recoveryFilesPanel,
+  recoveryScanControls,
+  recoveryScanDetails,
+  recoveryView,
+} from "../src/views/recovery.ts";
+import { defaultRecoveryFileFilters } from "../src/recovery-files.ts";
 import { header, navigation } from "../src/views/shell.ts";
 import { smartView } from "../src/views/smart.ts";
 import { isPinpointEngine, surfaceView } from "../src/views/surface.ts";
@@ -1015,5 +1023,154 @@ test("autopilotHero and optimizeView render SSD/HDD controls, warnings, bounds, 
   assert.ok(hddHtml.includes("Classic HDD Defrag"));
   assert.ok(hddHtml.includes("APM 254 (Max Perf)"));
   assert.ok(hddHtml.includes("Total fragmented &lt;space&gt;"));
+  setLang("tr");
+});
+
+test("recoveryScanControls, recoveryFilesPanel, recoveryAppsPanel, and recoveryView render full workspace states", () => {
+  setLang("en");
+  const d = sampleDisk();
+  const nonAdminHtml = recoveryScanControls({
+    d,
+    state: sampleState({ admin: false }),
+    letter: "C",
+    recConfig: { mode: "deep", size_mib: "auto" },
+    job: null,
+    pending: false,
+  });
+  assert.ok(nonAdminHtml.includes("Run the app as administrator to use deep scan."));
+  assert.match(nonAdminHtml, /data-action="start-recovery"[^>]*disabled/);
+
+  const noScanHtml = recoveryView({
+    d,
+    state: sampleState(),
+    letter: "C",
+    job: null,
+    pending: false,
+    recConfig: { mode: "quick", size_mib: "auto" },
+    recoveryFilters: { ...defaultRecoveryFileFilters },
+    recoveryTab: "files",
+    recoveryTabManual: false,
+    lastRecoveryJobId: "",
+    recoveryPages: { files: 1, apps: 1 },
+    selectedRecoveryIds: new Set(),
+    appSearch: "",
+    appFilter: "all",
+    onNewJob: () => {},
+  });
+  assert.ok(noScanHtml.includes("No scan yet"));
+
+  const fileJob: Job = {
+    id: "rec-files-1",
+    kind: "recovery",
+    disk_id: d.id,
+    model: d.model,
+    letter: "C",
+    started_at: "2026-12-10T10:00:00Z",
+    finished_at: "2026-12-10T10:02:00Z",
+    status: "completed",
+    progress: 100,
+    phase: "Tamamlandı",
+    blocks: [],
+    damaged_files: [],
+    recovery_items: [
+      {
+        id: "f1",
+        name: "photo.png",
+        original_path: "C:\\Users\\a\\photo.png",
+        extension: "png",
+        category: "photo",
+        file_kind: "photo",
+        size_bytes: 4096,
+        deleted_at: "2026-12-09T10:00:00Z",
+        source: "vss_shadow",
+        confidence: 95,
+        status_label: "Kurtarılabilir",
+        entropy: 6.2,
+        trim_zeroed: false,
+        ai_summary: "Tam PNG",
+        source_letter: "C",
+      },
+      {
+        id: "f2",
+        name: "archive.zip",
+        original_path: "C:\\Users\\a\\archive.zip",
+        extension: "zip",
+        category: "archive",
+        file_kind: "archive",
+        size_bytes: 8192,
+        deleted_at: "2026-12-09T11:00:00Z",
+        source: "vss_shadow",
+        confidence: 90,
+        status_label: "Kurtarılabilir",
+        entropy: 7.5,
+        trim_zeroed: false,
+        ai_summary: "ZIP",
+        source_letter: "C",
+      },
+    ],
+    deleted_apps: [
+      {
+        name: "Doom",
+        publisher: "id",
+        exe_path: "C:\\Games\\Doom\\doom.exe",
+        category: "Oyun",
+        recovery_status: "full_restore",
+        recoverable_item_id: "f2",
+        vss_recoverable: true,
+        installer_found: true,
+        winget_hint: "winget install Doom",
+        confidence: 95,
+        appdata_paths: ["C:\\Users\\a\\AppData\\Roaming\\Doom"],
+        leftover_bytes: 4096,
+      },
+    ],
+  };
+
+  let notifiedId = "";
+  const pages = { files: 1, apps: 1 };
+  const filesTabHtml = recoveryView({
+    d,
+    state: sampleState(),
+    letter: "C",
+    job: fileJob,
+    pending: false,
+    recConfig: { mode: "quick", size_mib: "auto" },
+    recoveryFilters: { ...defaultRecoveryFileFilters, category: "photo" },
+    recoveryTab: "files",
+    recoveryTabManual: false,
+    lastRecoveryJobId: "",
+    recoveryPages: pages,
+    selectedRecoveryIds: new Set(["f1", "f2"]),
+    appSearch: "",
+    appFilter: "all",
+    onNewJob: (id) => {
+      notifiedId = id;
+    },
+  });
+  assert.equal(notifiedId, "rec-files-1");
+  assert.ok(filesTabHtml.includes("2 selected"));
+  assert.ok(filesTabHtml.includes("1 selected outside these filters"));
+  assert.ok(filesTabHtml.includes("Reset filters"));
+  assert.ok(filesTabHtml.includes("Recover selected"));
+
+  const appsHtml = recoveryAppsPanel({
+    job: fileJob,
+    state: sampleState(),
+    pending: false,
+    appSearch: "nonexistent",
+    appFilter: "all",
+    recoveryPages: pages,
+  });
+  assert.ok(appsHtml.includes("No matching apps found"));
+
+  const filesPanelEmpty = recoveryFilesPanel({
+    job: { ...fileJob, recovery_items: [] },
+    state: sampleState(),
+    pending: false,
+    recoveryFilters: { ...defaultRecoveryFileFilters },
+    recoveryPages: { files: 1, apps: 1 },
+    selectedRecoveryIds: new Set(),
+  });
+  assert.ok(filesPanelEmpty.includes("No files found"));
   setLang("tr");
 });
