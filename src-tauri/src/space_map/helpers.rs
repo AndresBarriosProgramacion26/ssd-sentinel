@@ -80,3 +80,39 @@ pub(super) fn file_extension_token(name: &str) -> String {
         .filter(|e| !e.is_empty() && e.len() <= 24)
         .unwrap_or_else(|| "(none)".to_owned())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::SpaceScanOptions;
+    use super::*;
+
+    #[test]
+    fn path_and_extension_helpers_normalize_cleanly() {
+        assert_eq!(root_display_name(Path::new("/tmp/demo")), "demo");
+        assert_eq!(root_display_name(Path::new("/")), "/");
+
+        assert_eq!(join_rel_key("", "a"), "a");
+        assert_eq!(join_rel_key("a/b", "c"), "a/b/c");
+
+        assert_eq!(file_extension_token("Video.MP4"), "mp4");
+        assert_eq!(file_extension_token("Makefile"), "(none)");
+        assert_eq!(
+            file_extension_token(&format!("a.{}", "x".repeat(25))),
+            "(none)"
+        );
+        assert_eq!(file_extension_token("file.   "), "(none)");
+    }
+
+    #[test]
+    fn dir_device_id_and_default_scan_options_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let meta = std::fs::symlink_metadata(dir.path()).unwrap();
+        assert!(dir_device_id(dir.path(), &meta).is_some());
+
+        let opts = SpaceScanOptions::default();
+        assert_eq!(opts.max_depth, 3);
+        assert_eq!(opts.top_limit, 15);
+        assert!((2..=8).contains(&opts.workers));
+        assert!(!opts.same_filesystem);
+    }
+}
