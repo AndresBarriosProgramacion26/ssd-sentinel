@@ -23,7 +23,7 @@ import {
 import { historyView } from "../src/views/history.ts";
 import { describeOptimization, optimizeApiFor, renderDryRunBox, safeImageDataUrl } from "../src/views/modals.ts";
 import { autopilotHero, optimizeView } from "../src/views/optimize.ts";
-import { overviewView } from "../src/views/overview.ts";
+import { forecastCard, hasSurfaceSigns, overviewView, startGuide } from "../src/views/overview.ts";
 import { performanceView } from "../src/views/performance.ts";
 import {
   activeRecoveryTab,
@@ -39,7 +39,7 @@ import { smartView } from "../src/views/smart.ts";
 import { isPinpointEngine, surfaceView } from "../src/views/surface.ts";
 import { devWorkspaceCard, mergedTierMoves, smartTierResultBanner } from "../src/views/tiering.ts";
 import { quickOpenCard, toolsView } from "../src/views/tools.ts";
-import type { AppState, DevWorkspaceAnalysis, Disk, Event, History, Job, TierMoveRecord } from "../src/types.ts";
+import type { AppState, DevWorkspaceAnalysis, Disk, Event, HealthForecast, History, Job, TierMoveRecord } from "../src/types.ts";
 
 function sampleDisk(): Disk {
   return {
@@ -1172,5 +1172,71 @@ test("recoveryScanControls, recoveryFilesPanel, recoveryAppsPanel, and recoveryV
     selectedRecoveryIds: new Set(),
   });
   assert.ok(filesPanelEmpty.includes("No files found"));
+  setLang("tr");
+});
+
+test("forecastCard, hasSurfaceSigns, and startGuide handle SSD/HDD and risk projections", () => {
+  setLang("en");
+  const ssd = sampleDisk();
+  assert.equal(hasSurfaceSigns(ssd), false);
+
+  const ssdSigned = {
+    ...ssd,
+    smart: [{ ...ssd.smart[0], id: "197", raw: "3 sectors" }],
+  };
+  assert.equal(hasSurfaceSigns(ssdSigned), true);
+
+  const hdd = { ...ssd, type: "HDD" };
+  const pendingHtml = forecastCard(ssd, { ready: false, risk_level: "ok" });
+  assert.ok(pendingHtml.includes("Collecting samples"));
+
+  const okFc: HealthForecast = {
+    ready: true,
+    sample_count: 18,
+    span_hours: 12.5,
+    daily_written_gb: 24.3,
+    estimated_remaining_years: 25,
+    pending_delta_7d: 0,
+    reallocated_delta_7d: 0,
+    uncorrectable_delta_7d: 0,
+    temp_avg_7d: 38.2,
+    risk_level: "ok",
+  };
+  const okHtml = forecastCard(ssd, okFc);
+  assert.ok(okHtml.includes("forecast-ok"));
+  assert.ok(okHtml.includes("Stable Trend"));
+  assert.ok(okHtml.includes("20+ yr"));
+  assert.ok(okHtml.includes("7d error growth: 0"));
+
+  const critHddFc: HealthForecast = {
+    ready: true,
+    sample_count: 40,
+    span_hours: 48,
+    daily_written_gb: null,
+    estimated_remaining_years: null,
+    pending_delta_7d: 4,
+    reallocated_delta_7d: 2,
+    uncorrectable_delta_7d: 1,
+    temp_avg_7d: 46.5,
+    risk_level: "critical",
+  };
+  const critHtml = forecastCard(hdd, critHddFc);
+  assert.ok(critHtml.includes("forecast-critical"));
+  assert.ok(critHtml.includes("High Risk"));
+  assert.ok(critHtml.includes("Counter-based"));
+  assert.ok(critHtml.includes("+4 pending"));
+  assert.ok(critHtml.includes("+1 uncorrectable"));
+
+  const okGuide = startGuide(ssd, "ok");
+  assert.match(okGuide, /optimize-spot recommended/);
+  assert.doesNotMatch(okGuide, /surface-spot recommended/);
+
+  const warnedGuide = startGuide(ssdSigned, "ok");
+  assert.match(warnedGuide, /surface-spot recommended/);
+  assert.ok(warnedGuide.includes("Start here"));
+
+  const hddWarnGuide = startGuide(hdd, "warning");
+  assert.match(hddWarnGuide, /surface-spot recommended/);
+  assert.ok(hddWarnGuide.includes("Runs read-only LBA scan"));
   setLang("tr");
 });
