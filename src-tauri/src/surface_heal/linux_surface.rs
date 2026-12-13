@@ -1087,6 +1087,23 @@ struct RawRemapOutcome {
     errors: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Remap4kOutcome {
+    Healed,
+    Slow,
+    Dead,
+}
+
+fn classify_remap_4k_result(res: &Value) -> Remap4kOutcome {
+    if res["verified"].as_bool() == Some(true) {
+        Remap4kOutcome::Healed
+    } else if res["read_ok"].as_bool() == Some(true) && res["data_match"].as_bool() == Some(true) {
+        Remap4kOutcome::Slow
+    } else {
+        Remap4kOutcome::Dead
+    }
+}
+
 fn remap_raw_hdd_span(
     core: &Core,
     device: &str,
@@ -1150,15 +1167,13 @@ fn remap_raw_hdd_span(
                                     out.after_ms_worst =
                                         Some(out.after_ms_worst.map_or(rm, |a| a.max(rm)));
                                 }
-                                if r4["verified"].as_bool() == Some(true) {
-                                    out.healed_bytes += 4096;
-                                } else if r4["read_ok"].as_bool() == Some(true)
-                                    && r4["data_match"].as_bool() == Some(true)
-                                {
-                                    out.slow_bytes += 4096;
-                                } else {
-                                    out.dead_bytes += 4096;
-                                    out.dead_offsets.push(sub);
+                                match classify_remap_4k_result(&r4) {
+                                    Remap4kOutcome::Healed => out.healed_bytes += 4096,
+                                    Remap4kOutcome::Slow => out.slow_bytes += 4096,
+                                    Remap4kOutcome::Dead => {
+                                        out.dead_bytes += 4096;
+                                        out.dead_offsets.push(sub);
+                                    }
                                 }
                             }
                             Err(e) => {
@@ -1202,11 +1217,17 @@ fn remap_raw_hdd_span(
                             Ok(r4) => {
                                 consecutive_write_fails = 0;
                                 out.written_bytes += r4["bytes_written"].as_u64().unwrap_or(4096);
-                                if r4["verified"].as_bool() == Some(true) {
-                                    out.healed_bytes += 4096;
-                                } else {
-                                    out.dead_bytes += 4096;
-                                    out.dead_offsets.push(sub);
+                                if let Some(rm) = r4["read_ms"].as_f64() {
+                                    out.after_ms_worst =
+                                        Some(out.after_ms_worst.map_or(rm, |a| a.max(rm)));
+                                }
+                                match classify_remap_4k_result(&r4) {
+                                    Remap4kOutcome::Healed => out.healed_bytes += 4096,
+                                    Remap4kOutcome::Slow => out.slow_bytes += 4096,
+                                    Remap4kOutcome::Dead => {
+                                        out.dead_bytes += 4096;
+                                        out.dead_offsets.push(sub);
+                                    }
                                 }
                             }
                             Err(e4) => {
@@ -2200,7 +2221,35 @@ fn run_unmounted_raw_repair(
 
 #[cfg(test)]
 mod tests {
-    use super::{hdd_needs_raw_remap, to_off64};
+    use super::{classify_remap_4k_result, hdd_needs_raw_remap, json, to_off64, Remap4kOutcome};
+
+    #[test]
+    fn classify_remap_4k_result_distinguishes_healed_slow_and_dead() {
+        assert_eq!(
+            classify_remap_4k_result(
+                &json!({ "verified": true, "read_ok": true, "data_match": true })
+            ),
+            Remap4kOutcome::Healed
+        );
+        assert_eq!(
+            classify_remap_4k_result(
+                &json!({ "verified": false, "read_ok": true, "data_match": true })
+            ),
+            Remap4kOutcome::Slow
+        );
+        assert_eq!(
+            classify_remap_4k_result(
+                &json!({ "verified": false, "read_ok": true, "data_match": false })
+            ),
+            Remap4kOutcome::Dead
+        );
+        assert_eq!(
+            classify_remap_4k_result(
+                &json!({ "verified": false, "read_ok": false, "data_match": false })
+            ),
+            Remap4kOutcome::Dead
+        );
+    }
 
     #[test]
     fn to_off64_rejects_overflowing_byte_offsets() {
