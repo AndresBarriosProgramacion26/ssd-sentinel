@@ -66,6 +66,8 @@ pub fn candidate_samples_with_cancel(
                         | "pagefile.sys"
                         | "hiberfil.sys"
                         | "swapfile.sys"
+                        | "swapfile"
+                        | "swap.img"
                         | "proc"
                         | "sys"
                         | "dev"
@@ -100,6 +102,12 @@ pub fn candidate_samples_with_cancel(
                 continue;
             };
             if !canonical.starts_with(&canonical_root) {
+                continue;
+            }
+            // Only sample files this account can actually open. Root-only files
+            // (/etc/shadow, a 0600 swapfile) fail with EACCES, which is a permission
+            // boundary, not a media fault, and must never surface as a read error.
+            if File::open(&path).is_err() {
                 continue;
             }
             let size = meta
@@ -310,6 +318,56 @@ pub fn classify(latency: f64) -> &'static str {
     }
 }
 
+/// Why a file sample could not be measured.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum SampleFailure {
+    /// The storage returned an I/O fault while reading: a real read error.
+    Media(String),
+    /// The file was not measurable for a reason unrelated to the media
+    /// (permissions, deleted or swapped mid-scan, left the volume).
+    Skipped(String),
+}
+
+impl From<std::io::Error> for SampleFailure {
+    fn from(e: std::io::Error) -> Self {
+        if is_non_media_io_error(&e) {
+            Self::Skipped(e.to_string())
+        } else {
+            Self::Media(e.to_string())
+        }
+    }
+}
+
+/// True for I/O errors that say nothing about the health of the media: access
+/// denied, the file vanished or shrank between selection and read, or (Windows)
+/// another process holds it locked. Everything else is treated as a read error.
+pub(crate) fn is_non_media_io_error(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    if matches!(
+        e.kind(),
+        ErrorKind::PermissionDenied | ErrorKind::NotFound | ErrorKind::UnexpectedEof
+    ) {
+        return true;
+    }
+    // ERROR_SHARING_VIOLATION (32) / ERROR_LOCK_VIOLATION (33).
+    cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33))
+}
+
+/// Records a sample that was not measured, without marking any zone as bad.
+pub(crate) fn skip_sample(core: &Core, path: &str, index: usize, reason: &str) {
+    let mut job = lock(&core.job);
+    increment(&mut job, "completed", 1);
+    let total = job["total"].as_u64().unwrap_or(200).max(1);
+    let progress = (job["completed"].as_u64().unwrap_or(0).saturating_mul(100) / total).min(100);
+    job["progress"] = json!(progress);
+    if !job["skipped_files"].is_array() {
+        job["skipped_files"] = json!([]);
+    }
+    if let Some(skipped) = job["skipped_files"].as_array_mut() {
+        skipped.push(json!({"path":path,"block":index,"reason":reason}));
+    }
+}
+
 pub(crate) fn add_block(core: &Core, block: Value, read: u64, written: u64) {
     let mut job = lock(&core.job);
     increment(&mut job, "read_bytes", read);
@@ -346,6 +404,63 @@ mod tests {
         assert_eq!(classify(-1.0), "warning");
         assert_eq!(classify(f64::NAN), "warning");
         assert_eq!(classify(f64::INFINITY), "warning");
+    }
+
+    #[test]
+    fn permission_and_vanished_file_errors_are_not_media_errors() {
+        use std::io::{Error, ErrorKind};
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::NotFound,
+            ErrorKind::UnexpectedEof,
+        ] {
+            assert!(is_non_media_io_error(&Error::from(kind)), "{kind:?}");
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let eacces = Error::from_raw_os_error(libc::EACCES);
+            assert!(matches!(
+                SampleFailure::from(eacces),
+                SampleFailure::Skipped(_)
+            ));
+            let eio = Error::from_raw_os_error(libc::EIO);
+            assert!(!is_non_media_io_error(&eio));
+            assert!(matches!(SampleFailure::from(eio), SampleFailure::Media(_)));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn candidate_samples_skip_unreadable_files_and_swapfile() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "ssd-sentinel-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        // The scanner skips its own "ssd-sentinel-*" entries, so scan a child dir.
+        let root = dir.join("vol");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("readable.bin"), vec![1u8; 8192]).unwrap();
+        std::fs::write(root.join("swapfile"), vec![2u8; 8192]).unwrap();
+        let locked = root.join("shadow");
+        std::fs::write(&locked, vec![3u8; 8192]).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root bypasses file modes; only assert the permission case when it applies.
+        let locked_is_unreadable = File::open(&locked).is_err();
+
+        let samples = candidate_samples(&root, 1024 * 1024).unwrap();
+        let names: Vec<_> = samples
+            .iter()
+            .map(|s| s.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(names.iter().any(|n| n == "readable.bin"), "{names:?}");
+        assert!(!names.iter().any(|n| n == "swapfile"), "{names:?}");
+        if locked_is_unreadable {
+            assert!(!names.iter().any(|n| n == "shadow"), "{names:?}");
+        }
     }
 
     #[test]

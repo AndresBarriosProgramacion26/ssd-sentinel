@@ -28,7 +28,7 @@ mod area;
 mod autopilot;
 mod options;
 use area::increment;
-pub(crate) use area::{add_block, cancelled, phase_bi, OwnedArea};
+pub(crate) use area::{add_block, cancelled, phase_bi, skip_sample, OwnedArea, SampleFailure};
 pub use area::{candidate_samples, candidate_samples_with_cancel, classify, validate_target};
 use autopilot::run_autopilot;
 pub use autopilot::{
@@ -1014,27 +1014,27 @@ fn surface(
             .to_string_lossy()
             .into_owned();
         let start = Instant::now();
-        let result = (|| -> Result<(), String> {
+        let result = (|| -> Result<(), SampleFailure> {
             if platform::reparse(&sample.path) {
-                return Err("Dosya reparse point oldu; okunmadı.".into());
+                return Err(SampleFailure::Skipped(
+                    "Dosya reparse point oldu; okunmadı.".into(),
+                ));
             }
-            let canonical = sample.path.canonicalize().map_err(|e| e.to_string())?;
+            let canonical = sample.path.canonicalize()?;
             if !canonical.starts_with(&canonical_root) {
-                return Err("Dosya bölüm dışına yönlendi.".into());
+                return Err(SampleFailure::Skipped(
+                    "Dosya bölüm dışına yönlendi.".into(),
+                ));
             }
-            let identity = same_file::Handle::from_path(&sample.path).map_err(|e| e.to_string())?;
-            let mut file = File::open(&sample.path).map_err(|e| e.to_string())?;
-            platform::file_within(&file, root)?;
-            if same_file::Handle::from_file(file.try_clone().map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?
-                != identity
-            {
-                return Err("Dosya kimliği değişti.".into());
+            let identity = same_file::Handle::from_path(&sample.path)?;
+            let mut file = File::open(&sample.path)?;
+            platform::file_within(&file, root).map_err(SampleFailure::Skipped)?;
+            if same_file::Handle::from_file(file.try_clone()?)? != identity {
+                return Err(SampleFailure::Skipped("Dosya kimliği değişti.".into()));
             }
             let mut buffer = vec![0u8; sample.bytes];
-            file.seek(SeekFrom::Start(sample.offset))
-                .map_err(|e| e.to_string())?;
-            file.read_exact(&mut buffer).map_err(|e| e.to_string())?;
+            file.seek(SeekFrom::Start(sample.offset))?;
+            file.read_exact(&mut buffer)?;
             Ok(())
         })();
         let ms = start.elapsed().as_secs_f64() * 1000.0;
@@ -1043,7 +1043,10 @@ fn surface(
             &format!("Dosya örneği {}/{} · {rel}", index + 1, samples.len()),
             &format!("File sample {}/{} · {rel}", index + 1, samples.len()),
         );
-        if let Err(error) = result {
+        if let Err(SampleFailure::Skipped(reason)) = &result {
+            // Not a media fault: leave the zone unmeasured instead of painting it red.
+            skip_sample(core, &rel, index, reason);
+        } else if let Err(SampleFailure::Media(error)) = result {
             {
                 let mut job = lock(&core.job);
                 if !job["damaged_files"].is_array() {
