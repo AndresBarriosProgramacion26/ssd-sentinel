@@ -1061,6 +1061,9 @@ pub fn execute_op_local(op: HelperOp) -> Result<Value, String> {
             if !is_valid_block_dev_path(&device) {
                 return Err("Geçersiz aygıt yolu.".into());
             }
+            if level == 0 {
+                return Err("Invalid APM level 0 (expected 1..=255).".into());
+            }
             validate_device_type(&device_type)?;
             let mut args = vec!["-s".into(), format!("apm,{level}")];
             if let Some(dt) = device_type.filter(|s| s != "auto") {
@@ -1106,6 +1109,9 @@ pub fn execute_op_local(op: HelperOp) -> Result<Value, String> {
         HelperOp::HdparmApm { device, level } => {
             if !is_valid_block_dev_path(&device) {
                 return Err("Geçersiz blok aygıtı.".into());
+            }
+            if level == 0 {
+                return Err("Invalid APM level 0 (expected 1..=255).".into());
             }
             if !std::fs::metadata(&device).is_ok_and(|m| m.file_type().is_block_device()) {
                 return Err(format!("{device} bir blok aygıtı değil."));
@@ -1448,5 +1454,23 @@ mod tests {
         let mut big = std::io::Cursor::new(vec![b'a'; 64]);
         let err = read_bounded_line(&mut big, &mut line, 32).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn execute_op_local_rejects_zero_apm_level() {
+        let smart_err = execute_op_local(HelperOp::SmartApm {
+            device: "/dev/sda".into(),
+            device_type: None,
+            level: 0,
+        })
+        .unwrap_err();
+        assert!(smart_err.contains("Invalid APM level 0"), "{smart_err}");
+
+        let hdparm_err = execute_op_local(HelperOp::HdparmApm {
+            device: "/dev/sda".into(),
+            level: 0,
+        })
+        .unwrap_err();
+        assert!(hdparm_err.contains("Invalid APM level 0"), "{hdparm_err}");
     }
 }
