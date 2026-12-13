@@ -579,16 +579,21 @@ impl NtfsVolumeMap {
                 if aligned_want == 0 {
                     break;
                 }
-                let read_res = reader.read_at(phys_base + in_run, &mut chunk_buf[..aligned_want]);
+                let Some(read_off) = phys_base.checked_add(in_run) else {
+                    mft_complete = false;
+                    break;
+                };
+                let read_res = reader.read_at(read_off, &mut chunk_buf[..aligned_want]);
                 let valid_len = match read_res {
                     Ok(n) => (n / rec_size) * rec_size,
                     Err(_) => {
                         // A bad sector inside $MFT itself: record error and skip this chunk.
-                        summary.mft_read_errors += 1;
+                        summary.mft_read_errors = summary.mft_read_errors.saturating_add(1);
                         mft_complete = false;
-                        record_index += (aligned_want / rec_size) as u64;
-                        in_run += aligned_want as u64;
-                        stream_off += aligned_want as u64;
+                        record_index =
+                            record_index.saturating_add((aligned_want / rec_size) as u64);
+                        in_run = in_run.saturating_add(aligned_want as u64);
+                        stream_off = stream_off.saturating_add(aligned_want as u64);
                         continue;
                     }
                 };
@@ -623,12 +628,12 @@ impl NtfsVolumeMap {
                             }
                         }
                     }
-                    summary.mft_records_scanned += 1;
-                    record_index += 1;
+                    summary.mft_records_scanned = summary.mft_records_scanned.saturating_add(1);
+                    record_index = record_index.saturating_add(1);
                     pos += rec_size;
                 }
-                in_run += aligned_want as u64;
-                stream_off += aligned_want as u64;
+                in_run = in_run.saturating_add(aligned_want as u64);
+                stream_off = stream_off.saturating_add(aligned_want as u64);
             }
         }
         summary.mft_complete = mft_complete && summary.mft_read_errors == 0;
@@ -1009,5 +1014,38 @@ mod tests {
             .unwrap();
         assert!(!map.is_cluster_allocated(&mut reader, 5000).unwrap());
         assert!(map.is_cluster_allocated(&mut reader, 5001).unwrap());
+    }
+
+    #[test]
+    fn lcn_and_stream_translation_handle_overflow_and_sparse_runs() {
+        let boot = NtfsBootInfo {
+            part_start_bytes: 1024 * 1024,
+            part_len_bytes: 1024 * 1024 * 1024,
+            bytes_per_sector: 512,
+            cluster_bytes: 4096,
+            total_clusters: 262_144,
+            mft_lcn: 4,
+            mft_record_size: 1024,
+        };
+        assert_eq!(boot.lcn_to_disk_offset(2), Some(1024 * 1024 + 8192));
+        assert_eq!(boot.lcn_to_disk_offset(u64::MAX), None);
+        assert_eq!(boot.lcn_to_disk_offset(u64::MAX / 4096), None);
+
+        let runs = [(10i64, 2u64), (-1i64, 3u64), (20i64, 2u64)];
+        // Inside first run
+        assert_eq!(
+            translate_stream_offset(&boot, &runs, 4096),
+            Some((1024 * 1024 + 11 * 4096, 4096))
+        );
+        // Inside sparse hole -> None
+        assert_eq!(translate_stream_offset(&boot, &runs, 2 * 4096), None);
+        // Inside third run after hole
+        assert_eq!(
+            translate_stream_offset(&boot, &runs, 5 * 4096 + 512),
+            Some((1024 * 1024 + 20 * 4096 + 512, 2 * 4096 - 512))
+        );
+        // Past stream end or overflowing run bytes
+        assert_eq!(translate_stream_offset(&boot, &runs, 100 * 4096), None);
+        assert_eq!(translate_stream_offset(&boot, &[(1, u64::MAX)], 0), None);
     }
 }
