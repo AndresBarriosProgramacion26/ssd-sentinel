@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import {
   defaultRecoveryFileFilters,
   filteredRecoveryFiles,
+  recoveryFileDetails,
   recoveryFileName,
   recoveryFileTable,
   recoveryPageWindow,
+  recoveryPager,
 } from "../src/recovery-files.ts";
 import type { RecoveredItem } from "../src/types";
 
@@ -169,4 +171,84 @@ test("filteredRecoveryFiles filters by category, name origin, condition, and sor
     filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, condition: "all", sort: "name" }, "en").map((x) => x.id),
     ["trimmed", "proj", "trace", "shot"],
   );
+});
+
+test("recoveryFileTable tracks page checkbox state and escapes malicious metadata", () => {
+  const rowA = makeItem({
+    id: 'id"<script>',
+    name: "hello<img onerror=1>.pdf",
+    original_path: "C:\\dir\"<script>\\hello.pdf",
+    extension: "PDF<1>",
+    product_name: "Prod<svg>",
+    file_kind: "screenshot",
+  });
+  const rowB = makeItem({ id: "row-b", name: "clean.pdf" });
+  const traceRow = makeItem({ id: "trace", name: "trace.txt", source: "usn_journal" });
+
+  // Partial selection: 1 of 2 recoverable selected (trace row is non-recoverable).
+  const partialHtml = recoveryFileTable(
+    [rowA, rowB, traceRow],
+    "job-1",
+    new Set(['id"<script>']),
+    true,
+    false,
+    "en",
+  );
+  assert.ok(partialHtml.includes("data-partial"));
+  assert.ok(!partialHtml.includes('id="rec-select-page" title="Select recoverable files on this page" aria-label="Select recoverable files on this page" checked'));
+  assert.ok(!partialHtml.includes("<img onerror=1>"));
+  assert.ok(partialHtml.includes("hello&lt;img onerror=1&gt;.pdf"));
+  assert.ok(partialHtml.includes("Prod&lt;svg&gt;"));
+  assert.ok(partialHtml.includes("Screenshot"));
+  assert.ok(partialHtml.includes("Trace only"));
+
+  // All selectable rows selected -> header checkbox is checked.
+  const fullHtml = recoveryFileTable(
+    [rowA, rowB],
+    "job-1",
+    new Set(['id"<script>', "row-b"]),
+    true,
+    false,
+    "en",
+  );
+  assert.ok(fullHtml.includes("checked"));
+  assert.ok(!fullHtml.includes("data-partial"));
+
+  // No selectable rows -> header checkbox disabled.
+  const noSelHtml = recoveryFileTable([traceRow], "job-1", new Set(), false, false, "en");
+  assert.ok(noSelHtml.includes('id="rec-select-page"'));
+  assert.ok(noSelHtml.includes("disabled"));
+});
+
+test("recoveryPager and recoveryFileDetails handle boundary pages and escape content", () => {
+  const single = recoveryPageWindow([1, 2, 3], 1, "files");
+  const singleHtml = recoveryPager(single, "en", "files");
+  assert.ok(!singleHtml.includes("<nav class=\"recovery-pager\""));
+  assert.ok(singleHtml.includes("<strong>3</strong> files"));
+
+  const items = Array.from({ length: 30 }, (_, i) => i);
+  const firstPage = recoveryPager(recoveryPageWindow(items, 1, "files"), "en", "files");
+  assert.ok(firstPage.includes("1–12 / 30"));
+  assert.match(firstPage, /id="recovery-prev"[^>]*disabled/);
+  assert.doesNotMatch(firstPage, /id="recovery-next"[^>]*disabled/);
+
+  const lastPage = recoveryPager(recoveryPageWindow(items, 3, "files"), "en", "files");
+  assert.ok(lastPage.includes("25–30 / 30"));
+  assert.doesNotMatch(lastPage, /id="recovery-prev"[^>]*disabled/);
+  assert.match(lastPage, /id="recovery-next"[^>]*disabled/);
+
+  const carved = makeItem({
+    source: "carved",
+    name: "Kurtarilan_Belge_0003.pdf",
+    confidence: Number.NaN,
+    ai_summary: "Custom <script>summary</script>",
+    repair_note: "Note <b>xss</b>",
+  });
+  const detailsHtml = recoveryFileDetails(carved, "Deep scan", true, "en");
+  assert.ok(detailsHtml.includes('<details class="recovery-file-details" open>'));
+  assert.ok(detailsHtml.includes("Name assigned by scan"));
+  assert.ok(detailsHtml.includes("Original name and location unavailable"));
+  assert.ok(!detailsHtml.includes("Estimated integrity"));
+  assert.ok(detailsHtml.includes("&lt;script&gt;summary&lt;/script&gt;"));
+  assert.ok(detailsHtml.includes("Note &lt;b&gt;xss&lt;/b&gt;"));
 });
