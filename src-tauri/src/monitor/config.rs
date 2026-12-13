@@ -58,3 +58,68 @@ pub fn parse_watch_config(args: &[String], json: bool) -> Result<WatchConfig, St
         json,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::sleep_interruptible;
+    use super::*;
+    use std::{
+        sync::atomic::AtomicBool,
+        time::{Duration, Instant},
+    };
+
+    fn vecs(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn parse_watch_config_applies_defaults_and_rejects_invalid_telegram_or_interval() {
+        let def = parse_watch_config(&[], false).unwrap();
+        assert_eq!(def.interval_secs, 60);
+        assert_eq!(def.cooldown_secs, 900);
+        assert!(def.webhook.is_none());
+        assert_eq!(def.webhook_format, WebhookFormat::Generic);
+        assert!(!def.notify_recovery);
+        assert!(!def.once);
+        assert!(!def.json);
+
+        assert!(parse_watch_config(&vecs(&["--interval", "0"]), false).is_err());
+        assert!(parse_watch_config(&vecs(&["--webhook-format", "telegram"]), false).is_err());
+        assert!(parse_watch_config(
+            &vecs(&["--webhook-format", "telegram", "--telegram-chat-id", "   "]),
+            false
+        )
+        .is_err());
+
+        let tg = parse_watch_config(
+            &vecs(&[
+                "--webhook",
+                "https://api.telegram.org/bot123/sendMessage",
+                "--webhook-format",
+                "telegram",
+                "--telegram-chat-id",
+                "999",
+                "--cooldown",
+                "120",
+                "--notify-recovery",
+                "--once",
+            ]),
+            true,
+        )
+        .unwrap();
+        assert!(tg.webhook.is_some());
+        assert_eq!(tg.webhook_format, WebhookFormat::Telegram);
+        assert_eq!(tg.telegram_chat_id.as_deref(), Some("999"));
+        assert_eq!(tg.cooldown_secs, 120);
+        assert!(tg.notify_recovery);
+        assert!(tg.once);
+        assert!(tg.json);
+    }
+
+    #[test]
+    fn sleep_interruptible_wakes_immediately_when_stop_is_set() {
+        let start = Instant::now();
+        sleep_interruptible(Duration::from_secs(10), &AtomicBool::new(true));
+        assert!(start.elapsed() < Duration::from_millis(500));
+    }
+}
