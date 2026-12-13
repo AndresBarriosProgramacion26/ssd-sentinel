@@ -1,3 +1,5 @@
+//! Pure parsers for Linux `/proc/self/mountinfo`, `/proc/diskstats`, sysfs strings, and udev values.
+
 #[derive(Clone, Debug)]
 pub struct MountEntry {
     pub major_minor: String,

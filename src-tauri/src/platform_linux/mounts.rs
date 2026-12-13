@@ -1,3 +1,5 @@
+//! Mountpoint resolution, FITRIM helpers, `FS_IOC_FIEMAP` extent queries, and partition span checks.
+
 use super::parsers::{
     mount_is_read_only_in_str, parse_mountinfo_str, unescape_mount_field, MountEntry,
 };

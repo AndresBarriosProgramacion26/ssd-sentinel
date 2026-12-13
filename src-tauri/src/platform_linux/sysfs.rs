@@ -1,3 +1,5 @@
+//! Sysfs topology, PCIe link speed/width, scheduler, and host memory/platform probes on Linux.
+
 use super::parsers::{parse_pcie_gen, parse_scheduler_str};
 use serde_json::{json, Value};
 use std::{

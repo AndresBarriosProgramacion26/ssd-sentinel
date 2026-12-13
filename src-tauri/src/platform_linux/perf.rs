@@ -1,3 +1,5 @@
+//! `/proc/diskstats` and sysfs throughput/queue-depth performance sampling on Linux.
+
 use super::parsers::{is_physical_block_name, parse_diskstats_str};
 use super::{monotonic_ns, read_u64};
 use crate::process;

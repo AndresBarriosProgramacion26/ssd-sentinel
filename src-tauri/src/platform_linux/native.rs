@@ -1,3 +1,5 @@
+//! `smartctl` discovery and native NVMe/ATA IOCTL probing with UDisks2/helper fallbacks.
+
 use crate::linux_priv;
 use serde_json::{json, Value};
 use std::path::PathBuf;
