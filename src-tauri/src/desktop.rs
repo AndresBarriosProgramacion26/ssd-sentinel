@@ -1306,7 +1306,7 @@ async fn download_and_launch_update(
     }
     #[cfg(not(windows))]
     {
-        let _ = (download_url, asset_name, sha256_url, portable_updates_dir);
+        let _ = (download_url, asset_name, portable_updates_dir);
         Err(t(
             "Yalnız Windows'ta desteklenir.",
             "Supported on Windows only.",
