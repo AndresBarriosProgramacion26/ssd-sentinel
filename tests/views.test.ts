@@ -1240,3 +1240,51 @@ test("forecastCard, hasSurfaceSigns, and startGuide handle SSD/HDD and risk proj
   assert.ok(hddWarnGuide.includes("Runs read-only LBA scan"));
   setLang("tr");
 });
+
+test("describeOptimization and optimizeApiFor cover all optimization branches in TR and EN", () => {
+  const cases: [string, string, string, string, string][] = [
+    ["write_cache", "0:C", "disable", "Disable hardware write cache?", "Donanım yazma önbelleğini kapat?"],
+    ["ntfs_trim", "system", "enable", "Enable Windows TRIM?", "Windows TRIM etkinleştirilsin mi?"],
+    ["ntfs_trim", "system", "rollback", "Revert TRIM setting?", "TRIM ayarını geri al?"],
+    ["pcie_aspm", "system", "off", "Update PCIe Link Power Management (ASPM)?", "PCIe bağlantı güç tasarrufu (ASPM) güncellensin mi?"],
+    ["pcie_aspm", "system", "rollback", "Revert PCIe ASPM power setting?", "PCIe ASPM güç ayarını geri al?"],
+    ["hibernation", "system", "off", "Disable hibernation (hiberfil.sys)?", "Hazırda bekletme (hiberfil.sys) kapatılsın mı?"],
+    ["hibernation", "system", "on", "Enable hibernation?", "Hazırda bekletme etkinleştirilsin mi?"],
+    ["hibernation", "system", "rollback", "Revert hibernation setting?", "Hazırda bekletme ayarını geri al?"],
+    ["hdd_apm", "hdd-1", "254", "Set HDD Advanced Power Management (APM)?", "HDD Gelişmiş Güç Yönetimi (APM) ayarlansın mı?"],
+    ["hdd_apm", "hdd-1", "rollback", "Revert HDD APM level?", "HDD APM seviyesini geri al?"],
+    ["long_paths", "system", "enable", "Enable Windows Long Paths (>260 chars)?", "Windows Uzun Yol Desteği (>260 karakter) açılsın mı?"],
+    ["long_paths", "system", "disable", "Disable Windows Long Paths?", "Windows Uzun Yol Desteği kapatılsın mı?"],
+    ["long_paths", "system", "rollback", "Revert Windows Long Paths setting?", "Windows uzun yol ayarı geri alınsın mı?"],
+    ["ntfs_8dot3", "system", "disable", "Disable NTFS 8.3 short-name creation?", "NTFS 8.3 kısa dosya adı üretimi kapatılsın mı?"],
+    ["ntfs_8dot3", "system", "default", "Restore NTFS 8.3 default (per-volume)?", "NTFS 8.3 ayarı birim bazlı varsayılana alınsın mı?"],
+    ["ntfs_8dot3", "system", "rollback", "Revert NTFS 8.3 short-name setting?", "NTFS 8.3 kısa dosya adı ayarı geri alınsın mı?"],
+    ["compact_wsl_vhdx", "D:\\ext4.vhdx", "compact", "Compact WSL2 / Docker VHDX?", "WSL2 / Docker VHDX sıkıştırılsın mı?"],
+    ["unknown_action", "disk-9", "v1", "Confirm optimization?", "Optimizasyon onaylansın mı?"],
+  ];
+
+  for (const [action, target, val, expectedEn, expectedTr] of cases) {
+    setLang("en");
+    const [enTitle, enBody] = describeOptimization(action, target, val);
+    assert.equal(enTitle, expectedEn);
+    assert.ok(enBody.length > 10);
+
+    setLang("tr");
+    const [trTitle, trBody] = describeOptimization(action, target, val);
+    assert.equal(trTitle, expectedTr);
+    assert.ok(trBody.length > 10);
+  }
+
+  assert.equal(optimizeApiFor("ntfs_trim"), "fsutil.exe behavior set DisableDeleteNotify");
+  assert.equal(optimizeApiFor("pcie_aspm"), "powercfg.exe /setacvalueindex (PCIe ASPM)");
+  assert.equal(optimizeApiFor("hibernation"), "powercfg.exe /hibernate");
+  assert.equal(optimizeApiFor("hdd_apm"), "smartctl.exe -s apm");
+  assert.equal(optimizeApiFor("apply_op"), "Resize-Partition (shrink >=10 GiB reserve) + defrag /L");
+  assert.equal(optimizeApiFor("guard_tail"), "Resize-Partition (shrink >=10 GiB reserve) + defrag /L");
+  assert.equal(optimizeApiFor("reclaim_op"), "Resize-Partition (extend)");
+  assert.equal(optimizeApiFor("expand_tail"), "Resize-Partition (extend)");
+  assert.equal(optimizeApiFor("release_quarantine"), "Remove .ssd-sentinel-quarantine markers");
+  assert.equal(optimizeApiFor("ntfs_8dot3"), "fsutil.exe behavior set disable8dot3");
+  assert.equal(optimizeApiFor("compact_wsl_vhdx"), "wsl.exe --shutdown + diskpart.exe /s (attach vdisk readonly + compact vdisk)");
+  setLang("tr");
+});
