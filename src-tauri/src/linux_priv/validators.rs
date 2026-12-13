@@ -192,3 +192,102 @@ pub fn decode_hex(s: &str) -> Result<Vec<u8>, String> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::HelperOp;
+    use super::*;
+
+    #[test]
+    fn validate_local_mount_or_path_enforces_absolute_clean_existing_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let existing = dir.path().to_string_lossy().into_owned();
+        assert_eq!(validate_local_mount_or_path(&existing).unwrap(), dir.path());
+        assert!(validate_local_mount_or_path("tmp/x").is_err());
+        assert!(validate_local_mount_or_path("/tmp/../etc").is_err());
+        assert!(validate_local_mount_or_path("/tmp\0x").is_err());
+        let missing = dir.path().join("definitely-missing-entry");
+        assert!(validate_local_mount_or_path(&missing.to_string_lossy()).is_err());
+    }
+
+    #[test]
+    fn validate_writable_sysfs_and_values_enforce_bounds_and_allowlists() {
+        assert!(validate_writable_sysfs_path("/sys/block/sda/queue/write_cache").is_ok());
+        assert!(validate_writable_sysfs_path("/sys/block/sd.a/queue/scheduler").is_err());
+        assert!(validate_writable_sysfs_path("/sys/block//queue/scheduler").is_err());
+        assert!(validate_writable_sysfs_path("/sys/block/sda/queue/rotational").is_err());
+        assert!(validate_writable_sysfs_path("/sys/block/sda\0/queue/scheduler").is_err());
+        assert!(validate_writable_sysfs_path(&format!(
+            "/sys/block/{}/queue/scheduler",
+            "a".repeat(140)
+        ))
+        .is_err());
+
+        assert_eq!(
+            validate_safe_sysfs_value("write through").unwrap(),
+            "write through"
+        );
+        assert_eq!(validate_safe_sysfs_value("none").unwrap(), "none");
+        assert!(validate_safe_sysfs_value(&"a".repeat(49)).is_err());
+
+        assert!(validate_device_type(&None).is_ok());
+        assert!(validate_device_type(&Some("sat+12".into())).is_ok());
+        assert!(validate_device_type(&Some("s".repeat(65))).is_err());
+    }
+
+    #[test]
+    fn helper_op_serde_roundtrip_preserves_snake_case_tags_and_fields() {
+        let ops = vec![
+            (
+                "smart_apm",
+                HelperOp::SmartApm {
+                    device: "/dev/sda".into(),
+                    device_type: Some("sat".into()),
+                    level: 128,
+                },
+            ),
+            (
+                "hdparm_apm",
+                HelperOp::HdparmApm {
+                    device: "/dev/sdb".into(),
+                    level: 254,
+                },
+            ),
+            (
+                "raw_device_read",
+                HelperOp::RawDeviceRead {
+                    device: "/dev/nvme0n1".into(),
+                    offset: 4096,
+                    len: 8192,
+                    direct: true,
+                    include_data: false,
+                },
+            ),
+            (
+                "raw_device_remap_sector",
+                HelperOp::RawDeviceRemapSector {
+                    device: "/dev/sdc".into(),
+                    offset: 65536,
+                    len: 4096,
+                    verify_limit_ms: 80.0,
+                },
+            ),
+            (
+                "ext_bad_blocks_mark",
+                HelperOp::ExtBadBlocksMark {
+                    device: "/dev/sdd1".into(),
+                    block_size: 4096,
+                    blocks: vec![12, 34, 56],
+                },
+            ),
+        ];
+
+        for (expected_tag, op) in ops {
+            let val = serde_json::to_value(&op).unwrap();
+            assert_eq!(val["op"].as_str(), Some(expected_tag));
+            let decoded: HelperOp = serde_json::from_value(val.clone()).unwrap();
+            let reencoded = serde_json::to_value(&decoded).unwrap();
+            assert_eq!(val, reencoded);
+        }
+    }
+}
