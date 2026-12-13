@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   defaultRecoveryFileFilters,
   filteredRecoveryFiles,
+  recoveryFileName,
   recoveryFileTable,
   recoveryPageWindow,
 } from "../src/recovery-files.ts";
@@ -71,4 +72,101 @@ test("filteredRecoveryFiles size sort guards non-finite sizes and recoveryFileTa
   const html = recoveryFileTable([unopenable], "job-1", new Set(), true, false, "en");
   assert.ok(html.includes('class="recovery-file-status critical"'));
   assert.ok(html.includes("Unopenable"));
+});
+
+test("recoveryFileName localizes carved filenames and handles unnamed fallbacks", () => {
+  const carvedPhoto = makeItem({
+    source: "carved",
+    name: "Kurtarilan_Foto_0042.jpg",
+  });
+  assert.equal(recoveryFileName(carvedPhoto, "en"), "Photo 0042.jpg");
+  assert.equal(recoveryFileName(carvedPhoto, "tr"), "Fotoğraf 0042.jpg");
+
+  const carvedDb = makeItem({
+    source: "carved",
+    name: "Kurtarilan_Veritabani_0007.sqlite",
+  });
+  assert.equal(recoveryFileName(carvedDb, "en"), "Database 0007.sqlite");
+  assert.equal(recoveryFileName(carvedDb, "tr"), "Veritabanı 0007.sqlite");
+
+  const unnamedWithProd = makeItem({ name: "   ", product_name: "SentinelSetup" });
+  assert.equal(recoveryFileName(unnamedWithProd, "en"), "SentinelSetup");
+
+  const fullyUnnamed = makeItem({ name: "", product_name: null });
+  assert.equal(recoveryFileName(fullyUnnamed, "en"), "Unnamed file");
+  assert.equal(recoveryFileName(fullyUnnamed, "tr"), "Adsız dosya");
+});
+
+test("filteredRecoveryFiles filters by category, name origin, condition, and sorts cleanly", () => {
+  const screenshot = makeItem({
+    id: "shot",
+    name: "Screenshot 10.png",
+    category: "photo",
+    file_kind: "screenshot",
+    size_bytes: 500,
+    deleted_at: "2026-12-03T10:00:00Z",
+    source: "vss_shadow",
+  });
+  const proj = makeItem({
+    id: "proj",
+    name: "Cargo.toml",
+    category: "document",
+    file_kind: "project",
+    size_bytes: 1200,
+    deleted_at: "2026-12-05T10:00:00Z",
+    source: "mft_resident",
+  });
+  const trace = makeItem({
+    id: "trace",
+    name: "notes.txt",
+    category: "document",
+    file_kind: "document",
+    size_bytes: 300,
+    deleted_at: null,
+    source: "usn_journal",
+  });
+  const trimmed = makeItem({
+    id: "trimmed",
+    name: "Kurtarilan_Arsiv_0001.zip",
+    category: "archive",
+    file_kind: "archive",
+    size_bytes: 9000,
+    deleted_at: "2026-12-02T10:00:00Z",
+    source: "carved",
+    trim_zeroed: true,
+  });
+  const all = [trimmed, trace, proj, screenshot];
+
+  assert.deepEqual(
+    filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, category: "screenshot" }, "en").map((x) => x.id),
+    ["shot"],
+  );
+  assert.deepEqual(
+    filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, category: "project" }, "en").map((x) => x.id),
+    ["proj"],
+  );
+  assert.deepEqual(
+    filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, condition: "recoverable" }, "en").map((x) => x.id),
+    ["shot", "proj"],
+  );
+  assert.deepEqual(
+    filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, condition: "trace" }, "en").map((x) => x.id),
+    ["trace"],
+  );
+  assert.deepEqual(
+    filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, condition: "damaged" }, "en").map((x) => x.id),
+    ["trimmed"],
+  );
+  assert.deepEqual(
+    filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, condition: "all", name: "carved" }, "en").map((x) => x.id),
+    ["trimmed"],
+  );
+  assert.deepEqual(
+    filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, condition: "all", name: "recorded", sort: "recent" }, "en").map((x) => x.id),
+    ["proj", "shot", "trace"],
+  );
+  assert.deepEqual(
+    filteredRecoveryFiles(all, { ...defaultRecoveryFileFilters, condition: "all", sort: "name" }, "en").map((x) => x.id),
+    ["trimmed", "proj", "trace", "shot"],
+  );
 });
