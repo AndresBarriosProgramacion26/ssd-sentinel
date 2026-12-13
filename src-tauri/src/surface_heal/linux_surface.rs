@@ -487,15 +487,10 @@ fn fmt_scan_amount(bytes: u64) -> String {
     }
 }
 
-/// Checks ext2/3/4 superblock magic (`0xEF53`) at `part_start + 1024 + 56`, returning the
-/// ext filesystem block size (`1024`, `2048`, or `4096`) when detected.
-fn detect_ext_block_size(reader: &mut RawDevReader, part_start: u64) -> Option<u32> {
-    let mut buf = vec![0u8; 4096];
-    let n = reader.read_at(part_start, &mut buf).ok()?;
-    if n < 2048 {
+fn parse_ext_superblock_block_size(sb: &[u8]) -> Option<u32> {
+    if sb.len() < 60 {
         return None;
     }
-    let sb = &buf[1024..2048];
     let magic = u16::from_le_bytes(sb[56..58].try_into().ok()?);
     if magic != 0xEF53 {
         return None;
@@ -503,6 +498,20 @@ fn detect_ext_block_size(reader: &mut RawDevReader, part_start: u64) -> Option<u
     let log_bs = u32::from_le_bytes(sb[24..28].try_into().ok()?);
     let bs = 1024u32.checked_shl(log_bs)?;
     matches!(bs, 1024 | 2048 | 4096).then_some(bs)
+}
+
+/// Checks ext2/3/4 superblock magic (`0xEF53`) at `part_start + 1024 + 56`, returning the
+/// ext filesystem block size (`1024`, `2048`, or `4096`) when detected.
+fn detect_ext_block_size(reader: &mut RawDevReader, part_start: u64) -> Option<u32> {
+    let aligned_start = part_start & !4095u64;
+    let lead = (part_start - aligned_start) as usize;
+    let total = (lead + 2048).div_ceil(4096) * 4096;
+    let mut buf = vec![0u8; total];
+    let n = reader.read_at(aligned_start, &mut buf).ok()?;
+    if n < lead + 2048 {
+        return None;
+    }
+    parse_ext_superblock_block_size(&buf[lead + 1024..lead + 2048])
 }
 
 fn scan_progress_pct(done_bytes: u64, total_scan_bytes: u64) -> u64 {
@@ -2278,6 +2287,26 @@ mod tests {
         assert_eq!(byte_span_to_cluster_span(8192, 12288, 4096), (2, 3));
         // Zero-length probe still covers at least 1 cluster.
         assert_eq!(byte_span_to_cluster_span(8192, 0, 4096), (2, 1));
+    }
+
+    #[test]
+    fn parse_ext_superblock_block_size_validates_magic_and_shift() {
+        assert!(parse_ext_superblock_block_size(&[0u8; 59]).is_none());
+
+        let mut sb = [0u8; 64];
+        assert!(parse_ext_superblock_block_size(&sb).is_none());
+
+        sb[56..58].copy_from_slice(&0xEF53u16.to_le_bytes());
+        for (log_bs, expected) in [
+            (0u32, Some(1024)),
+            (1, Some(2048)),
+            (2, Some(4096)),
+            (3, None),
+            (32, None),
+        ] {
+            sb[24..28].copy_from_slice(&log_bs.to_le_bytes());
+            assert_eq!(parse_ext_superblock_block_size(&sb), expected);
+        }
     }
 
     #[test]
