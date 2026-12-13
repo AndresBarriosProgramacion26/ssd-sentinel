@@ -734,3 +734,68 @@ pub(super) fn run_unmounted_raw_repair(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    fn has_temp_refresh_files(dir: &Path) -> bool {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".sentinel-refresh-")
+            })
+    }
+
+    #[test]
+    fn rewrite_file_atomic_preserves_content_and_mode_on_new_inode() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("sample.bin");
+        let payload = b"ssd-sentinel atomic rewrite test payload";
+        std::fs::write(&file_path, payload).unwrap();
+        std::fs::set_permissions(&file_path, std::fs::Permissions::from_mode(0o640)).unwrap();
+
+        let before_meta = std::fs::symlink_metadata(&file_path).unwrap();
+        let copied = rewrite_file_atomic(&file_path, &before_meta).unwrap();
+        assert_eq!(copied, payload.len() as u64);
+
+        let after_meta = std::fs::symlink_metadata(&file_path).unwrap();
+        assert_ne!(after_meta.ino(), before_meta.ino());
+        assert_eq!(after_meta.permissions().mode() & 0o777, 0o640);
+        assert_eq!(std::fs::read(&file_path).unwrap(), payload);
+        assert!(!has_temp_refresh_files(dir.path()));
+    }
+
+    #[test]
+    fn rewrite_file_atomic_rejects_symlink_and_cleans_up_temp() {
+        let dir = tempfile::tempdir().unwrap();
+        let real_path = dir.path().join("real.txt");
+        let link_path = dir.path().join("link.txt");
+        std::fs::write(&real_path, b"target data").unwrap();
+        symlink(&real_path, &link_path).unwrap();
+
+        let meta = std::fs::metadata(&real_path).unwrap();
+        assert!(rewrite_file_atomic(&link_path, &meta).is_err());
+        assert!(!has_temp_refresh_files(dir.path()));
+    }
+
+    #[test]
+    fn rewrite_file_atomic_aborts_on_concurrent_modification() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("concurrent.dat");
+        std::fs::write(&file_path, b"initial").unwrap();
+        let stale_meta = std::fs::symlink_metadata(&file_path).unwrap();
+
+        let newer = b"updated concurrent bytes";
+        std::fs::write(&file_path, newer).unwrap();
+
+        let err = rewrite_file_atomic(&file_path, &stale_meta).unwrap_err();
+        assert!(err.contains("File changed concurrently"), "err: {err}");
+        assert_eq!(std::fs::read(&file_path).unwrap(), newer);
+        assert!(!has_temp_refresh_files(dir.path()));
+    }
+}
