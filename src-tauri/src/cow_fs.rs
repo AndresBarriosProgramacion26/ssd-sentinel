@@ -545,4 +545,64 @@ mod tests {
         );
         assert_eq!(tracker.reclaimable_bytes(true), u64::MAX);
     }
+
+    #[test]
+    fn build_cow_warnings_covers_clean_and_all_warning_branches() {
+        assert!(build_cow_warnings(0, 0, false, false, false).is_empty());
+
+        let ext_and_subvol = build_cow_warnings(4, 2, true, true, true);
+        assert_eq!(ext_and_subvol.len(), 2);
+        assert!(ext_and_subvol[0].contains("2 inode(s)"));
+        assert!(ext_and_subvol[1].contains("subvolume"));
+
+        let dedup_and_btrfs = build_cow_warnings(3, 0, false, true, true);
+        assert_eq!(dedup_and_btrfs.len(), 2);
+        assert!(dedup_and_btrfs[0].contains("3 hardlinked"));
+        assert!(dedup_and_btrfs[1].contains("FICLONE"));
+
+        let btrfs_no_reflink = build_cow_warnings(0, 0, false, true, false);
+        assert!(btrfs_no_reflink.is_empty());
+    }
+
+    #[test]
+    fn inspect_tree_cow_handles_errors_truncation_and_hardlinks() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("missing");
+        assert!(inspect_tree_cow(&missing, 100).is_err());
+
+        let single_file = dir.path().join("not-a-dir.txt");
+        std::fs::write(&single_file, b"hello").unwrap();
+        assert!(inspect_tree_cow(&single_file, 100).is_err());
+
+        #[cfg(unix)]
+        {
+            let tree = dir.path().join("tree");
+            std::fs::create_dir(&tree).unwrap();
+            let a = tree.join("a.bin");
+            let a_hl = tree.join("a-hardlink.bin");
+            let b = tree.join("b.bin");
+            let sym = tree.join("sym.bin");
+            std::fs::write(&a, vec![1u8; 2048]).unwrap();
+            std::fs::hard_link(&a, &a_hl).unwrap();
+            std::fs::write(&b, vec![2u8; 1024]).unwrap();
+            std::os::unix::fs::symlink(&b, &sym).unwrap();
+
+            let summary = inspect_tree_cow(&tree, 100).unwrap();
+            assert_eq!(summary.file_entries, 3);
+            assert_eq!(summary.unique_files, 2);
+            assert_eq!(summary.hardlinked_files, 2);
+            assert_eq!(summary.external_hardlink_inodes, 0);
+            assert_eq!(summary.unique_bytes, 3072);
+            assert_eq!(summary.apparent_bytes, 5120);
+            assert_eq!(summary.hardlink_dedup_bytes, 2048);
+        }
+
+        let many = dir.path().join("many");
+        std::fs::create_dir(&many).unwrap();
+        for i in 0..5 {
+            std::fs::write(many.join(format!("f{i}.txt")), b"x").unwrap();
+        }
+        let truncated = inspect_tree_cow(&many, 2).unwrap();
+        assert!(truncated.file_entries <= 2);
+    }
 }
