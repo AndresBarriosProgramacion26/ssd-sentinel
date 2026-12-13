@@ -1,3 +1,5 @@
+//! Linux physical surface scan and targeted/unmounted sector repair orchestration.
+
 use super::ntfs_map::{ClusterOwner, NtfsMapSummary, NtfsVolumeMap};
 use super::*;
 use crate::linux_priv::{self, HelperOp};

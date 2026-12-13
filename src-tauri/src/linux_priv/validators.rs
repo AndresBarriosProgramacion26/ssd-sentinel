@@ -1,3 +1,5 @@
+//! Allowlist path/sysfs validators, trusted binary lookup, and hex codec helpers.
+
 use super::is_root;
 use std::path::{Path, PathBuf};
 

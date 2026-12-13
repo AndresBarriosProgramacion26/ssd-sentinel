@@ -1,3 +1,5 @@
+//! Direct 4K-aligned block device I/O, HDD raw sector remap, ext badblocks marking, and FITRIM helpers.
+
 use serde_json::{json, Value};
 use std::{
     fs::OpenOptions,

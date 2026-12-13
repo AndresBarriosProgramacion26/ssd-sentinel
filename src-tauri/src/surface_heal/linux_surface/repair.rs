@@ -1,3 +1,5 @@
+//! Unmounted rotational HDD sector remap engine, ext2/3/4 badblocks isolation, and atomic file refresh.
+
 use super::super::ntfs_map::{ClusterOwner, NtfsVolumeMap};
 use super::super::*;
 use super::mapping::{byte_span_to_cluster_span, detect_ext_block_size};

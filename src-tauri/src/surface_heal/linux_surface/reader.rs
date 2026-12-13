@@ -1,3 +1,5 @@
+//! 4K-aligned `O_DIRECT`/helper raw block reader and adaptive 64 KiB -> 4 KiB chunk prober.
+
 use super::super::ntfs_map::ReadAt;
 use super::super::*;
 use crate::linux_priv::{self, HelperOp};

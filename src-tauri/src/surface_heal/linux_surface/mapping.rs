@@ -1,3 +1,5 @@
+//! FIEMAP extent mapping, read-only NTFS cluster mapping, ext superblock inspection, and zone math.
+
 use super::super::ntfs_map::{ClusterOwner, NtfsMapSummary, NtfsVolumeMap, ReadAt};
 use super::super::*;
 use super::reader::RawDevReader;
