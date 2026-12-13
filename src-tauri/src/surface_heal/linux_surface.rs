@@ -398,6 +398,19 @@ fn map_bad_offsets_to_files_fiemap(
     out
 }
 
+fn merge_adjacent_lcns(mut lcns: Vec<u64>) -> Vec<(u64, u64)> {
+    lcns.sort_unstable();
+    lcns.dedup();
+    let mut spans: Vec<(u64, u64)> = Vec::new();
+    for lcn in lcns {
+        match spans.last_mut() {
+            Some((s, n)) if s.checked_add(*n) == Some(lcn) => *n += 1,
+            _ => spans.push((lcn, 1)),
+        }
+    }
+    spans
+}
+
 /// Maps bad physical byte offsets onto NTFS `$MFT` files and `$Bitmap` free/allocated status
 /// strictly read-only, working on both `ntfs-3g`/`fuseblk` mounts and unmounted raw partitions.
 fn map_bad_offsets_ntfs(
@@ -419,20 +432,11 @@ fn map_bad_offsets_ntfs(
         return (Vec::new(), None);
     };
     let cluster = map.boot.cluster_bytes;
-    let mut lcns: Vec<u64> = in_part
+    let lcns: Vec<u64> = in_part
         .iter()
         .map(|&o| (o - part_start) / cluster)
         .collect();
-    lcns.sort_unstable();
-    lcns.dedup();
-    // Merge adjacent LCNs into compact spans.
-    let mut spans: Vec<(u64, u64)> = Vec::new();
-    for lcn in lcns {
-        match spans.last_mut() {
-            Some((s, n)) if *s + *n == lcn => *n += 1,
-            _ => spans.push((lcn, 1)),
-        }
-    }
+    let spans = merge_adjacent_lcns(lcns);
     let (owners, summary) = map.classify_spans(reader, &spans, &core.job_cancel);
     let mut files = Vec::new();
     let mut seen_paths = std::collections::HashSet::new();
@@ -2274,6 +2278,19 @@ mod tests {
         assert_eq!(byte_span_to_cluster_span(8192, 12288, 4096), (2, 3));
         // Zero-length probe still covers at least 1 cluster.
         assert_eq!(byte_span_to_cluster_span(8192, 0, 4096), (2, 1));
+    }
+
+    #[test]
+    fn merge_adjacent_lcns_sorts_dedups_and_avoids_overflow() {
+        assert!(merge_adjacent_lcns(Vec::new()).is_empty());
+        assert_eq!(
+            merge_adjacent_lcns(vec![12, 10, 11, 10, 20, 21]),
+            vec![(10, 3), (20, 2)]
+        );
+        assert_eq!(
+            merge_adjacent_lcns(vec![u64::MAX - 1, u64::MAX]),
+            vec![(u64::MAX - 1, 2)]
+        );
     }
 
     #[test]
