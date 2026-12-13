@@ -806,3 +806,45 @@ test("mappingDisabledReason differentiates unstable identity, missing letter, no
     /RAID\/VMD/,
   );
 });
+
+test("format, bytes, compareRaw, escape, maskSerial, and mediaStatusBadge handle edge cases", () => {
+  assert.equal(format(undefined), "—");
+  assert.equal(format(""), "—");
+  assert.equal(format(true), "—");
+  assert.equal(format(false), "—");
+  assert.equal(format(Number.NaN), "—");
+  assert.equal(format(Number.POSITIVE_INFINITY), "—");
+  assert.equal(format("1234.567", 2, "en"), "1,234.57");
+  assert.equal(format("1234.567", 2, "tr"), "1.234,57");
+
+  assert.equal(bytes(-1), "—");
+  assert.equal(bytes(Number.NaN), "—");
+  assert.equal(bytes(Number.POSITIVE_INFINITY), "—");
+  assert.equal(bytes(15_000_000_000_000_000, "en"), "15,000 TB");
+  assert.equal(bytes("2500000", "en"), "2.5 MB");
+
+  assert.equal(compareRaw("900719925474099300", "900719925474099301"), -1);
+  assert.equal(compareRaw("0042", "42"), 0);
+  assert.equal(compareRaw("alpha", "beta", "en"), -1);
+
+  assert.equal(
+    escape(`A & <B> "C" 'D'`),
+    "A &amp; &lt;B&gt; &quot;C&quot; &#39;D&#39;",
+  );
+  assert.equal(escape(null), "");
+  assert.equal(escape(undefined), "");
+  assert.equal(escape(42), "42");
+
+  assert.equal(maskSerial("   "), "—");
+  assert.equal(maskSerial("AB"), "••");
+  assert.equal(maskSerial("123456"), "12••••56");
+  assert.equal(maskSerial("VERY_LONG_SERIAL_NUMBER_99"), "VE••••••••99");
+
+  assert.equal(mediaStatusBadge({ media_status: "repaired" }, "en")?.level, "ok");
+  assert.equal(mediaStatusBadge({ media_status: "repaired" }, "tr")?.label, "Otomatik Onarılacak");
+  assert.equal(mediaStatusBadge({ media_status: "thumbnail_rescued" }, "en")?.level, "warning");
+  assert.equal(mediaStatusBadge({ media_status: "unrecoverable" }, "en")?.level, "critical");
+  assert.equal(mediaStatusBadge({ openable: false }, "tr")?.label, "Açılamaz");
+  assert.equal(mediaStatusBadge({ media_status: "intact" }, "en")?.label, "Openable · Intact");
+  assert.equal(mediaStatusBadge({ media_status: "unknown" }, "en"), null);
+});
