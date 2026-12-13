@@ -85,7 +85,10 @@ export function filteredRecoveryFiles(items: RecoveredItem[], filters: RecoveryF
     }
   });
   switch (filters.sort) {
-    case "size": return matching.sort((a, b) => b.size_bytes - a.size_bytes);
+    case "size": {
+      const sizeOf = (x: RecoveredItem) => (Number.isFinite(x.size_bytes) ? x.size_bytes : 0);
+      return matching.sort((a, b) => sizeOf(b) - sizeOf(a));
+    }
     case "recent": return matching.sort((a, b) => {
       const first = recoveryTimestamp(a);
       const second = recoveryTimestamp(b);
@@ -104,7 +107,8 @@ export function filteredRecoveryFiles(items: RecoveredItem[], filters: RecoveryF
 export function recoveryPageWindow<T>(items: T[], requestedPage: number, tab: RecoveryTab) {
   const size = recoveryPageSize[tab];
   const totalPages = Math.max(1, Math.ceil(items.length / size));
-  const page = Math.max(1, Math.min(requestedPage, totalPages));
+  const safeReq = Number.isFinite(requestedPage) ? Math.trunc(requestedPage) : 1;
+  const page = Math.max(1, Math.min(safeReq, totalPages));
   const offset = (page - 1) * size;
   return { page, totalPages, offset, total: items.length, rows: items.slice(offset, offset + size) };
 }
@@ -173,7 +177,7 @@ function fileRow(item: RecoveredItem, jobId: string, selected: boolean, canResto
   const kind = fileKind(item);
   const kindLabel = fileKindLabel(kind, lang);
   const status = fileStatus(item, lang);
-  const statusMarkup = `<span class="recovery-file-status ${status.level}">${e(status.label)}</span>`;
+  const statusMarkup = `<span class="recovery-file-status ${e(status.level)}">${e(status.label)}</span>`;
   const fileIcon = extension && extension.length <= 4 ? e(extension) : icon(kind === "project" ? "folder" : "smart");
   const recoverable = isRecoverableRow(item);
   const preview = recoverable ? L("Önizle", "Preview", lang) : L("Ayrıntılar", "Details", lang);
