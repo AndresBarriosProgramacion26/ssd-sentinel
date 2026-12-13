@@ -139,4 +139,18 @@ mod tests {
         let max_ok = run(sh, &["-c".into(), "true".into()], Duration::MAX, &cancel).unwrap();
         assert_eq!(max_ok.code, 0);
     }
+
+    #[test]
+    fn run_returns_cancelled_immediately_before_spawning() {
+        let cancel = AtomicBool::new(true);
+        let err = run(
+            Path::new("nonexistent-sentinel-helper"),
+            &[],
+            Duration::from_secs(1),
+            &cancel,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(err, CANCELLED);
+    }
 }
