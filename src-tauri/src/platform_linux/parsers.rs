@@ -241,3 +241,59 @@ pub(super) fn mount_is_read_only_in_str(raw: &str, mount_point: &str) -> Option<
     }
     matched
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unescape_helpers_handle_octal_hex_and_truncated_sequences() {
+        assert_eq!(unescape_mount_field("/mnt/My\\040Drive"), "/mnt/My Drive");
+        assert_eq!(unescape_mount_field("tab\\011back\\134"), "tab\tback\\");
+        assert_eq!(unescape_mount_field("trunc\\04"), "trunc\\04");
+        assert_eq!(unescape_mount_field("bad\\899"), "bad\\899");
+
+        assert_eq!(unescape_udev_label("My\\x20SSD\\x2fPart"), "My SSD/Part");
+        assert_eq!(unescape_udev_label("bad\\xZZ"), "bad\\xZZ");
+        assert_eq!(unescape_udev_label("short\\x2"), "short\\x2");
+    }
+
+    #[test]
+    fn pcie_gen_scheduler_block_filter_and_local_fs_work() {
+        assert_eq!(parse_pcie_gen("2.50 GT/s PCIe"), Some(1));
+        assert_eq!(parse_pcie_gen("5.0 GT/s"), Some(2));
+        assert_eq!(parse_pcie_gen("8.00"), Some(3));
+        assert_eq!(parse_pcie_gen("16.0 GT/s"), Some(4));
+        assert_eq!(parse_pcie_gen("32.0 GT/s"), Some(5));
+        assert_eq!(parse_pcie_gen("64.0 GT/s"), Some(6));
+        assert_eq!(parse_pcie_gen(""), None);
+        assert_eq!(parse_pcie_gen("12.0 GT/s"), None);
+
+        let (cur_none, avail_none) = parse_scheduler_str("[none]");
+        assert_eq!(cur_none.as_deref(), Some("none"));
+        assert_eq!(avail_none, vec!["none"]);
+        let (cur_empty, avail_empty) = parse_scheduler_str("   ");
+        assert_eq!(cur_empty, None);
+        assert!(avail_empty.is_empty());
+
+        for valid in ["nvme0n1", "sda", "vda", "mmcblk0"] {
+            assert!(is_physical_block_name(valid), "{valid} should be physical");
+        }
+        for ignored in ["loop0", "dm-0", "sr0", "zram0", "nvme0c1n1"] {
+            assert!(
+                !is_physical_block_name(ignored),
+                "{ignored} should be skipped"
+            );
+        }
+
+        for real_fs in ["ext4", "btrfs", "xfs", "ntfs3", "NTFS3", "f2fs"] {
+            assert!(
+                is_local_real_fs(real_fs),
+                "{real_fs} should be real local fs"
+            );
+        }
+        for pseudo in ["tmpfs", "proc", "sysfs", "overlay", "nfs"] {
+            assert!(!is_local_real_fs(pseudo), "{pseudo} should be ignored");
+        }
+    }
+}
