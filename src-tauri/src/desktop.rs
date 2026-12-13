@@ -828,6 +828,8 @@ fn parse_semver(tag: &str) -> (u64, u64, u64) {
 }
 #[tauri::command]
 async fn check_updates(core: State<'_, Arc<Core>>) -> Result<Value, String> {
+    // Only the Windows branch picks installer vs portable assets.
+    #[cfg_attr(not(windows), allow(unused_variables))]
     let portable = core.is_portable();
     tauri::async_runtime::spawn_blocking(move || {
         let current = env!("CARGO_PKG_VERSION");

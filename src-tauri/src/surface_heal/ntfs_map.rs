@@ -182,8 +182,10 @@ fn apply_usa_fixup(record: &[u8]) -> Option<Vec<u8>> {
 
 fn decode_utf16le_slice(bytes: &[u8]) -> String {
     let words: Vec<u16> = bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     String::from_utf16_lossy(&words)
         .trim_end_matches('\0')
