@@ -1,7 +1,7 @@
 pub mod linux_desktop;
 pub mod modal;
 pub mod theme;
-pub mod updater;
+mod updater;
 pub mod views;
 
 use crate::{
