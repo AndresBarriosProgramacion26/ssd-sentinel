@@ -213,6 +213,9 @@ mod tests {
     #[test]
     fn path_key_sha16_fmt_gib_and_days_since_cover_edge_cases() {
         let h1 = sha16("ssd-sentinel");
+        // First 16 hex chars of SHA-256("ssd-sentinel"), computed independently with sha256sum.
+        assert_eq!(h1, "8f3a76eb88b88da8");
+        assert_ne!(sha16("ssd-sentinel"), sha16("ssd-sentinel2"));
         assert_eq!(h1.len(), 16);
         assert_eq!(h1, sha16("ssd-sentinel"));
         assert!(h1
@@ -243,5 +246,37 @@ mod tests {
         let mut zero_budget = Budget::new(Duration::ZERO);
         assert!(!zero_budget.tick_dir());
         assert!(zero_budget.exhausted);
+        assert!(
+            !zero_budget.tick_entry(),
+            "an exhausted budget stays exhausted"
+        );
+    }
+
+    #[test]
+    fn budget_entry_deadline_is_checked_every_256_entries() {
+        let mut expired = Budget::new(Duration::ZERO);
+        for i in 1..256 {
+            assert!(expired.tick_entry(), "entry {i} is between deadline checks");
+        }
+        assert!(
+            !expired.tick_entry(),
+            "entry 256 must hit the expired deadline"
+        );
+        assert!(expired.exhausted);
+    }
+
+    #[test]
+    fn budget_count_limits_apply_without_a_deadline() {
+        let mut dirs = Budget::new(Duration::MAX);
+        for _ in 0..DEV_MAX_DIRS {
+            assert!(dirs.tick_dir());
+        }
+        assert!(!dirs.tick_dir(), "directory limit must stop the scan");
+
+        let mut entries = Budget::new(Duration::MAX);
+        for _ in 0..DEV_MAX_SIZE_ENTRIES {
+            assert!(entries.tick_entry());
+        }
+        assert!(!entries.tick_entry(), "entry limit must stop the scan");
     }
 }
