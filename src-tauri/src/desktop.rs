@@ -1388,8 +1388,9 @@ async fn restore_recovered_item(
             !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
         })
         .collect();
-    let trimmed = cleaned.trim().trim_matches('.');
-    let default_name = if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+    // Keep a leading dot (Unix hidden files such as ".bashrc"); only trailing dots are stripped.
+    let trimmed = cleaned.trim().trim_end_matches('.');
+    let default_name = if trimmed.is_empty() || trimmed.bytes().all(|b| b == b'.') {
         "recovered.bin".to_owned()
     } else {
         trimmed.chars().take(120).collect()

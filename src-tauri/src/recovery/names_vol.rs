@@ -66,9 +66,11 @@ pub(super) fn sanitize_dest_filename(raw: &str) -> String {
             !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
         })
         .collect();
-    let truncated: String = cleaned.trim().trim_matches('.').chars().take(120).collect();
+    // Only trailing dots are stripped (Windows rejects them); a leading dot is the Unix
+    // hidden-file marker and must survive (".bashrc", ".gitignore").
+    let truncated: String = cleaned.trim().chars().take(120).collect();
     let trimmed = truncated.trim().trim_end_matches('.');
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+    if trimmed.is_empty() || trimmed.bytes().all(|b| b == b'.') {
         "kurtarilan_dosya.bin".into()
     } else if is_windows_reserved_device_name(trimmed) {
         format!("_{trimmed}")
