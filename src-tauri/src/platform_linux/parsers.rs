@@ -261,6 +261,22 @@ mod tests {
     }
 
     #[test]
+    fn emmc_boot_and_rpmb_hardware_partitions_are_not_physical_disks() {
+        // eMMC exposes mmcblkNbootM / mmcblkNrpmb as separate /sys/block entries with non-zero
+        // size; they are hardware partitions of mmcblkN, not independent disks.
+        for hw_part in ["mmcblk0boot0", "mmcblk0boot1", "mmcblk1rpmb", "mmcblk12boot0"] {
+            assert!(
+                !is_physical_block_name(hw_part),
+                "{hw_part} must not be listed as a physical disk"
+            );
+        }
+        // The real eMMC/SD devices and similarly named disks stay visible.
+        for disk in ["mmcblk0", "mmcblk1", "mmcblk10", "sda", "nvme0n1"] {
+            assert!(is_physical_block_name(disk), "{disk} should stay physical");
+        }
+    }
+
+    #[test]
     fn pcie_gen_scheduler_block_filter_and_local_fs_work() {
         assert_eq!(parse_pcie_gen("2.50 GT/s PCIe"), Some(1));
         assert_eq!(parse_pcie_gen("5.0 GT/s"), Some(2));
