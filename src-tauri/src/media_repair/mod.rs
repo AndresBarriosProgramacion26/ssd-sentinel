@@ -870,9 +870,31 @@ mod tests {
             assert!(!rep.repaired);
             assert!(out.is_empty());
         }
-        let garbage = vec![0x5Au8; 4096];
+        // Uniform buffers return early; this one is non-uniform but carries no known magic,
+        // so it must reach the unknown-extension fallback and still be rejected there.
+        let garbage: Vec<u8> = (0..4096u32).map(|i| (i % 251) as u8 + 3).collect();
         let rep = inspect_media("bin", &garbage);
         assert!(!rep.openable);
         assert!(!rep.repaired);
+        assert_eq!(rep.width, None);
+    }
+
+    #[test]
+    fn unknown_extension_falls_back_to_magic_detected_format() {
+        let mut png = Vec::new();
+        png.extend_from_slice(&PNG_SIGNATURE);
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&16u32.to_be_bytes());
+        ihdr.extend_from_slice(&9u32.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        png::push_png_chunk(&mut png, b"IHDR", &ihdr);
+        png::push_png_chunk(&mut png, b"IDAT", &[0x78, 0x9C, 0x63, 0x60, 0x00, 0x00]);
+        png::push_png_chunk(&mut png, b"IEND", &[]);
+
+        // A ".bin" carrying a PNG must be handled exactly like the same bytes as ".png".
+        let as_bin = inspect_media("bin", &png);
+        assert_eq!(as_bin, inspect_media("png", &png));
+        assert_eq!((as_bin.width, as_bin.height), (Some(16), Some(9)));
+        assert_eq!(repair_media("bin", &png), repair_media("png", &png));
     }
 }
