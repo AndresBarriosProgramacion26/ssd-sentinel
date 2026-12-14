@@ -76,7 +76,7 @@ pub(super) fn model_strings_compatible(a: &str, b: &str) -> bool {
     short.len() >= 8 && (long.starts_with(short.as_str()) || long.ends_with(short.as_str()))
 }
 
-pub(super) fn swap_byte_pairs(bytes: &[u8]) -> Vec<u8> {
+fn swap_byte_pairs(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     for chunk in bytes.chunks(2) {
         if chunk.len() == 2 {
@@ -89,7 +89,7 @@ pub(super) fn swap_byte_pairs(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
-pub(super) fn bytes_to_clean_ascii(bs: &[u8]) -> Option<String> {
+fn bytes_to_clean_ascii(bs: &[u8]) -> Option<String> {
     if !bs.iter().all(|&b| b == 0 || (0x20..=0x7E).contains(&b)) {
         return None;
     }
@@ -104,7 +104,7 @@ pub(super) fn push_unique_str(out: &mut Vec<String>, val: String) {
     }
 }
 
-pub(super) fn decode_serial_variants(raw: &str) -> Vec<String> {
+fn decode_serial_variants(raw: &str) -> Vec<String> {
     let trimmed = raw.trim().trim_end_matches('.').trim();
     if trimmed.is_empty() {
         return Vec::new();
