@@ -277,12 +277,30 @@ mod tests {
         );
         assert_eq!(normalize_hex_id("0000000000000000"), None);
         assert_eq!(normalize_hex_id("not-hex-00112233"), None);
+        // Correct length (16) but one non-hex character: must fail the hex-digit check itself.
+        assert_eq!(
+            normalize_hex_id("0123456789abcdef"),
+            Some("0123456789abcdef".into())
+        );
+        assert_eq!(normalize_hex_id("0123456789abcdeg"), None);
 
-        let variants = decode_serial_variants("4142434431323334");
-        assert!(variants.contains(&"ABCD1234".into()));
-        let odd_variants = decode_serial_variants("ABCDEFG12");
-        assert!(odd_variants.contains(&"ABCDEFG12".into()));
-        assert!(odd_variants.len() >= 2);
+        assert_eq!(
+            decode_serial_variants("4142434431323334"),
+            vec![
+                "4142434431323334".to_string(),
+                "ABCD1234".into(),
+                "BADC2143".into(),
+                "1424344413233343".into(),
+            ]
+        );
+        assert_eq!(
+            decode_serial_variants("ABCDEFG12"),
+            vec![
+                "ABCDEFG12".to_string(),
+                "BADCFE1G 2".into(),
+                "A CBEDGF21".into(),
+            ]
+        );
 
         assert_eq!(pcie_ceiling_mb_s(1, 4), Some(1000));
         assert_eq!(pcie_ceiling_mb_s(2, 4), Some(2000));
