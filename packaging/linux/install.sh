@@ -21,6 +21,12 @@ for arg in "$@"; do
   esac
 done
 
+# Fail fast: do not spend minutes in cargo before discovering we lack root.
+if [[ "$MODE" == "system" && "$EUID" -ne 0 ]]; then
+  echo "--system install requires root (run with sudo)." >&2
+  exit 1
+fi
+
 if [[ ! -x "$BIN_PATH" ]]; then
   echo "Release binary not found; building with cargo build --release --locked --no-default-features --features native-gui..."
   (cd "$REPO_ROOT/src-tauri" && cargo build --release --locked --no-default-features --features native-gui)
@@ -29,10 +35,6 @@ fi
 if [[ "$MODE" == "system" ]]; then
   PREFIX="/usr/local"
   DATA_DIR="/usr/share"
-  if [[ "$EUID" -ne 0 ]]; then
-    echo "--system install requires root (run with sudo)." >&2
-    exit 1
-  fi
   install -Dm755 "$BIN_PATH" "$PREFIX/bin/ssd-sentinel"
   install -Dm644 "$SCRIPT_DIR/com.ssdsentinel.desktop.desktop" "$DATA_DIR/applications/com.ssdsentinel.desktop.desktop"
   install -Dm644 "$SCRIPT_DIR/com.ssdsentinel.desktop.metainfo.xml" "$DATA_DIR/metainfo/com.ssdsentinel.desktop.metainfo.xml"
