@@ -185,6 +185,14 @@ pub(super) fn is_physical_block_name(name: &str) -> bool {
     if ignored.iter().any(|p| name.starts_with(p)) {
         return false;
     }
+    // eMMC hardware partitions (mmcblkNbootM, mmcblkNrpmb) appear as separate /sys/block
+    // entries but belong to mmcblkN; they are not independent disks.
+    if let Some(rest) = name.strip_prefix("mmcblk") {
+        let after_idx = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+        if after_idx.len() != rest.len() && (after_idx.starts_with("boot") || after_idx == "rpmb") {
+            return false;
+        }
+    }
     // Skip NVMe controller multipath sub-nodes like nvme0c0n1 if nvme0n1 exists
     if name.starts_with("nvme") && name.contains('c') && name.contains('n') {
         let after_nvme = &name[4..];
@@ -258,6 +266,27 @@ mod tests {
         assert_eq!(unescape_udev_label("My\\x20SSD\\x2fPart"), "My SSD/Part");
         assert_eq!(unescape_udev_label("bad\\xZZ"), "bad\\xZZ");
         assert_eq!(unescape_udev_label("short\\x2"), "short\\x2");
+    }
+
+    #[test]
+    fn emmc_boot_and_rpmb_hardware_partitions_are_not_physical_disks() {
+        // eMMC exposes mmcblkNbootM / mmcblkNrpmb as separate /sys/block entries with non-zero
+        // size; they are hardware partitions of mmcblkN, not independent disks.
+        for hw_part in [
+            "mmcblk0boot0",
+            "mmcblk0boot1",
+            "mmcblk1rpmb",
+            "mmcblk12boot0",
+        ] {
+            assert!(
+                !is_physical_block_name(hw_part),
+                "{hw_part} must not be listed as a physical disk"
+            );
+        }
+        // The real eMMC/SD devices and similarly named disks stay visible.
+        for disk in ["mmcblk0", "mmcblk1", "mmcblk10", "sda", "nvme0n1"] {
+            assert!(is_physical_block_name(disk), "{disk} should stay physical");
+        }
     }
 
     #[test]
