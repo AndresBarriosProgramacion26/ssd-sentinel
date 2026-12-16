@@ -4,6 +4,12 @@ All notable changes to **SSD Sentinel** are documented in this file.
 
 ## [Unreleased]
 
+## [v1.13.0] — 2026-12-16
+
+### Highlights
+- Windows users can opt into high-write tray alerts for the current session. The notification separates per-drive SMART totals from system-wide process I/O.
+- Thanks to @m3lonxd for preserving hidden file names on restore and Linux file modification times on refresh, filtering eMMC hardware partitions and correcting Linux package permissions and install checks (#26–#30).
+
 ### Added
 - **Space Map Size/Category Filters & Native Linux GUI Tab (`src-tauri/src/space_map/`, `cli/`, `native_gui/views/space.rs`):**
   - Added `--min-size <SIZE>` (supporting plain bytes and `B`/`KB`/`KiB`/`MB`/`MiB`/`GB`/`GiB`/`TB`/`TiB`) and `--category <CAT>` (`source_code`, `archives_images`, `media`, `documents`, `databases_models`, `binaries_packages`, `other`) filtering to `space_map::SpaceScanOptions`, `Core::analyze_space_with_options`, and `--cli space` (`docs/CLI.md`).

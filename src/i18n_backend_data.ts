@@ -2,6 +2,7 @@
 // Regenerate with `npm run gen:i18n` after changing Rust strings or tools/backend_i18n_manual.mjs.
 // Turkish backend text -> English, used by src/i18n_backend.ts at the UI boundary.
 export const BACKEND_PAIRS: readonly (readonly [string, string])[] = [
+  [" Sistem genelinde en çok G/Ç yazan: ", " Top system-wide I/O writer: "],
   ["--scan çıkış kodu", "--scan exit code"],
   ["--scan-open çıkış kodu", "--scan-open exit code"],
   [".desktop Kısayol", ".desktop Shortcut"],
@@ -26,6 +27,7 @@ export const BACKEND_PAIRS: readonly (readonly [string, string])[] = [
   ["{} yeniden eşlenen sektör (#5)", "{} reallocated sectors (#5)"],
   ["{} zamanlayıcısı bu disk tarafından sunulmuyor (mevcut: {}).", "{} scheduler is not offered by this drive (available: {})."],
   ["{}: {} okundu · {} · {} yavaş, {} okunamayan parça.", "{}: {} read · {} · {} slow, {} unreadable chunks."],
+  ["{}: {} sn içinde {amount:.1} GiB yazıldı.", "{}: {amount:.1} GiB written in {} s."],
   ["{}: bölümü defrag /O ile en hızlı izlere düzenlendi.", "{}: volume arranged onto the fastest tracks with defrag /O."],
   ["{}: boş alanı %10'un altında", "{}: free space below 10%"],
   ["{}: NTFS çevrimiçi bütünlük taraması tamamlandı (kod {}).", "{}: NTFS online integrity scan completed (code {})."],
@@ -1061,6 +1063,8 @@ export const BACKEND_PAIRS: readonly (readonly [string, string])[] = [
   ["Yönetici yükseltmesi yalnız Windows veya Linux Polkit üzerinde desteklenir.", "Administrator elevation requires Windows UAC or Linux Polkit."],
   ["Yönlendirme sınırı aşıldı.", "Redirect limit exceeded."],
   ["Yüksek Bütünlük ($MFT)", "High Integrity ($MFT)"],
+  ["Yüksek disk yazma etkinliği", "High drive writes"],
+  ["Yüksek yazma uyarısı (5 dk içinde 10 GiB, bu oturum)", "High write alerts (10 GiB in 5 min, this session)"],
   ["Yürütülebilir yol bulunamadı: {e}", "Could not locate executable path: {e}"],
   ["Yüzey & Hız", "Surface & Bench"],
   ["Yüzey Doğrulama ve Nokta Atışı Onarım", "Surface Scan & Targeted Repair"],

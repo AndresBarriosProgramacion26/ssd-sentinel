@@ -24,6 +24,8 @@ mod app_cache;
 #[cfg(windows)]
 mod quick_open;
 #[cfg(windows)]
+mod write_monitor;
+#[cfg(windows)]
 pub use quick_open::show_folder;
 #[tauri::command]
 async fn app_cache_config(
@@ -388,6 +390,8 @@ fn restart_as_admin(app: tauri::AppHandle, core: State<'_, Arc<Core>>) -> Result
     }
 }
 struct TrayMenus {
+    #[cfg(windows)]
+    writes: CheckMenuItem<tauri::Wry>,
     show: MenuItem<tauri::Wry>,
     refresh: MenuItem<tauri::Wry>,
     minimise: CheckMenuItem<tauri::Wry>,
@@ -408,6 +412,12 @@ fn apply_tray_language(menus: &TrayMenus, lang: &str) {
         "Minimize to tray on close"
     } else {
         "Kapatınca tepsiye küçült"
+    });
+    #[cfg(windows)]
+    let _ = menus.writes.set_text(if en {
+        "High write alerts (10 GiB in 5 min, this session)"
+    } else {
+        "Yüksek yazma uyarısı (5 dk içinde 10 GiB, bu oturum)"
     });
     let _ = menus.quit.set_text(if en { "Quit" } else { "Çıkış" });
 }
@@ -1777,7 +1787,13 @@ pub fn run() {
             )?;
             let quit = MenuItem::with_id(app, "quit", "Çıkış", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_item, &refresh_item, &minimise, &quit])?;
+            #[cfg(windows)]
+            let writes = CheckMenuItem::with_id(app, "write-alerts", "High write alerts", core.config.snapshot_dir.is_none(), false, None::<&str>)?;
+            #[cfg(windows)]
+            menu.insert(&writes, 2)?;
             let tray_menus = TrayMenus {
+                #[cfg(windows)]
+                writes,
                 show: show_item,
                 refresh: refresh_item,
                 minimise,
@@ -1877,6 +1893,8 @@ pub fn run() {
             std::thread::spawn(move || {
                 let mut seen = HashSet::new();
                 let mut hot = HashSet::new();
+                #[cfg(windows)]
+                let mut write_monitor = write_monitor::Monitor::default();
                 let mut initial = true;
                 while !core.stop.load(Ordering::SeqCst) {
                     let state = core.state();
@@ -1894,6 +1912,15 @@ pub fn run() {
                             d["health"]["status"] == "warning" || d["health"]["percent"].is_null()
                         });
                     let lang = state["language"].as_str().unwrap_or("en");
+                    #[cfg(windows)]
+                    {
+                        let enabled = handle.state::<TrayMenus>().writes.is_checked().unwrap_or(false);
+                        for alert in write_monitor.poll(enabled, &state) {
+                            let en = lang == "en";
+                            let title = if en { "High drive writes" } else { "Yüksek disk yazma etkinliği" };
+                            let _ = handle.notification().builder().title(title).body(alert.body(en)).show();
+                        }
+                    }
                     let tooltip = format_tray_tooltip(&disks, state["source"] == "replay", lang);
                     if let Some(tray) = handle.tray_by_id("sentinel") {
                         let _ = tray.set_icon(Some(tray_image(

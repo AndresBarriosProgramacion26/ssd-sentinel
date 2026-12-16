@@ -29,6 +29,12 @@ Built from scratch in **Rust** (**Tauri 2** on Windows; pure-Rust **`eframe`/`eg
 
 ---
 
+## Get an alert for unusually high writes on Windows
+
+Right-click the tray icon and enable **High write alerts** for the current session. SSD Sentinel compares fresh SMART readings for each drive and sends a local notification if host writes reach **10 GiB within five minutes**. It waits 15 minutes before alerting again for that drive. The first reading sets a baseline. Drives without a stable identity or a write counter are skipped.
+
+If available, the notification shows the process with the largest increase in system-wide write I/O during the same interval. Windows counts other drives and non-disk I/O too. Check the Disk tab in Resource Monitor before acting. The app never stops a process. Samples stay in memory, and the process name can appear in Windows notification history. Monitoring is off by default and unavailable during replay.
+
 ## Give your old HDD PC a head start
 
 If you still open VS Code from a mechanical drive, keep the shortcut you already use. **HDD Quick Open** learns which supported app you return to most. When you switch away and the drive is quiet, Sentinel reads up to 16 MiB of its installation files so Windows can reuse them on a later launch. It skips the read if memory is low or it cannot confirm a spinning disk.
@@ -217,6 +223,8 @@ npm run tauri -- build --bundles nsis
 
 ## Contribute & Help Shape SSD Sentinel
 
+[Try the fixture walkthrough](CONTRIBUTING.md#first-contribution-without-a-spare-drive) or [browse open tasks](https://github.com/yuefdev/ssd-sentinel/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
+
 - Read [`ROADMAP.md`](ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/SAFETY_SPEC.md`](docs/SAFETY_SPEC.md), [`docs/LINUX.md`](docs/LINUX.md), [`docs/CLI.md`](docs/CLI.md), [`docs/HEALTH_SCORING.md`](docs/HEALTH_SCORING.md), and [`CONTRIBUTING.md`](CONTRIBUTING.md)
 - Browse or open [Bug Reports & Feature Requests](https://github.com/yuefdev/ssd-sentinel/issues)
 - Review our [Security Policy](SECURITY.md) & [Changelog](CHANGELOG.md)
@@ -255,7 +263,7 @@ Install SSD Sentinel, leave the **Write Guard** locked for pure read-only inspec
 Yes. Every fresh install boots with `read_only_guard = true` enforced in Rust (`src-tauri/src/core.rs`), blocking benchmarks, repairs, tiering, and system policy writes until you explicitly unlock the guard and approve a structured Dry-Run execution manifest. You can also test the full interface with zero physical disk access using `--snapshot-dir .\src-tauri\tests\fixtures`.
 
 **Why does Windows SmartScreen warn on the installer?**
-Community installers do not currently use a paid commercial Authenticode certificate. Always verify the downloaded `.exe` against `SHA256SUMS.txt` or `gh attestation verify "SSD-Sentinel_1.12.1_x64-setup.exe" --owner yuefdev` before running, or read the full [FAQ](https://yuefdev.github.io/ssd-sentinel/faq/).
+Community installers do not currently use a paid commercial Authenticode certificate. Always verify the downloaded `.exe` against `SHA256SUMS.txt` or `gh attestation verify "SSD-Sentinel_1.13.0_x64-setup.exe" --owner yuefdev` before running, or read the full [FAQ](https://yuefdev.github.io/ssd-sentinel/faq/).
 
 ---
 

@@ -4,6 +4,24 @@ Thank you for helping improve **SSD Sentinel**! Before making changes—especial
 
 ---
 
+## First contribution without a spare drive
+
+Run this from the repository root with stable Rust and a C/C++ build toolchain. The CLI reads synthetic SMART fixtures. No administrator privileges or physical drive tests are needed.
+
+```sh
+cargo run --locked --manifest-path src-tauri/Cargo.toml --no-default-features --bin ssd-sentinel-cli -- status --snapshot-dir src-tauri/tests/fixtures --json
+```
+
+Check that the output describes the recorded drives. Keep the snapshot argument in place. For a small change, pick one [open task](https://github.com/yuefdev/ssd-sentinel/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) and check for an existing PR first.
+
+| If you want to work on | Start in | Focused check from the repository root |
+| --- | --- | --- |
+| SMART readings and forecasts | `src-tauri/src/model/` | `cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib model::` |
+| CLI alert rules | `src-tauri/src/monitor/` | `cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --lib monitor::` |
+| Views and translations | `src/views/` and `tests/` | `npm ci` then `npm test` |
+
+Include a small synthetic input that shows the old behavior, the result you expect, and the tests you ran. For UI fixes, include the language and window size. Leave serial numbers, personal paths and real disk captures out of the PR. The checks below cover wider changes.
+
 ## Development Setup
 
 ### Prerequisites
