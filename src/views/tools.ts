@@ -104,13 +104,13 @@ export function toolsView(props: ToolsViewProps): string {
     ? translateUpdateMessage(updateStatus, lang)
     : autoUpdateOn
       ? L(
-          `Yüklü sürüm v${state?.version ?? "1.12.1"} · canlı modda açılışta yeni sürümler kontrol edilir.`,
-          `Installed v${state?.version ?? "1.12.1"} · checks for new releases once on launch in live mode.`,
+          `Yüklü sürüm v${state?.version ?? "1.13.0"} · canlı modda açılışta yeni sürümler kontrol edilir.`,
+          `Installed v${state?.version ?? "1.13.0"} · checks for new releases once on launch in live mode.`,
           lang,
         )
       : L(
-          `Yüklü sürüm v${state?.version ?? "1.12.1"} · otomatik denetim kapalı (yalnız elle kontrol).`,
-          `Installed v${state?.version ?? "1.12.1"} · automatic checks off (manual check only).`,
+          `Yüklü sürüm v${state?.version ?? "1.13.0"} · otomatik denetim kapalı (yalnız elle kontrol).`,
+          `Installed v${state?.version ?? "1.13.0"} · automatic checks off (manual check only).`,
           lang,
         );
   return `${heading(d, L("BAKIM & AYARLAR", "TOOLS & SETTINGS", lang), L("Bakım araçları ve uygulama ayarları", "Maintenance tools & preferences", lang), L("Her işlem başlamadan önce onay ister.", "Every write or firmware command prompts for confirmation before running.", lang), "", state?.updated_at)}

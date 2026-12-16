@@ -1,6 +1,6 @@
 # Maintainer: SSD Sentinel Contributors <https://github.com/yuefdev/ssd-sentinel>
 pkgname=ssd-sentinel
-pkgver=1.12.1
+pkgver=1.13.0
 pkgrel=1
 pkgdesc="Pure-Rust storage diagnostics, io_uring benchmark, surface repair, and file recovery"
 arch=('x86_64' 'aarch64')
