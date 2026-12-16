@@ -533,21 +533,7 @@ pub fn run(args: &[String]) -> i32 {
                         );
                     } else {
                         for d in state["disks"].as_array().into_iter().flatten() {
-                            let pct = d["health"]["percent"]
-                                .as_f64()
-                                .map_or_else(|| "—".into(), |p| format!("{p:.0}%"));
-                            let temp = d["metrics"]["temperature_c"]
-                                .as_f64()
-                                .map_or_else(|| "—".into(), |t| format!("{t:.0}°C"));
-                            println!(
-                                "[{}] {} ({}) · health {} · temp {} · dev {}",
-                                d["id"].as_str().unwrap_or(""),
-                                d["model"].as_str().unwrap_or(""),
-                                d["type"].as_str().unwrap_or(""),
-                                pct,
-                                temp,
-                                d["device"].as_str().unwrap_or(""),
-                            );
+                            println!("{}", status_line(d));
                         }
                     }
                 }
@@ -913,9 +899,90 @@ pub fn run(args: &[String]) -> i32 {
     code
 }
 
+/// One disk's line in the plain `status` output.
+fn status_line(d: &Value) -> String {
+    let pct = d["health"]["percent"]
+        .as_f64()
+        .map_or_else(|| "—".into(), |p| format!("{p:.0}%"));
+    let temp = d["metrics"]["temperature_c"]
+        .as_f64()
+        .map_or_else(|| "—".into(), |t| format!("{t:.0}°C"));
+    format!(
+        "[{}] {} ({}) · health {} · temp {} · written {} · dev {}",
+        d["id"].as_str().unwrap_or(""),
+        d["model"].as_str().unwrap_or(""),
+        d["type"].as_str().unwrap_or(""),
+        pct,
+        temp,
+        lifetime_written(&d["metrics"]["written_bytes"]),
+        d["device"].as_str().unwrap_or(""),
+    )
+}
+
+/// Lifetime host writes in decimal units, as the UI's `bytes()` shows them, or a dash when the
+/// counter is missing. The snapshot stores the counter as a decimal string because it can
+/// exceed `u64`.
+fn lifetime_written(raw: &Value) -> String {
+    let Some(bytes) = raw
+        .as_str()
+        .and_then(|v| v.trim().parse::<u128>().ok())
+        .or_else(|| raw.as_u64().map(u128::from))
+    else {
+        return "—".into();
+    };
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut unit = 0;
+    let mut scale: u128 = 1;
+    while unit < UNITS.len() - 1 && bytes >= scale * 1000 {
+        scale *= 1000;
+        unit += 1;
+    }
+    if unit == 0 {
+        return format!("{bytes} B");
+    }
+    let amount = format!("{:.1}", bytes as f64 / scale as f64);
+    let amount = amount.strip_suffix(".0").unwrap_or(&amount);
+    format!("{amount} {}", UNITS[unit])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_line_shows_lifetime_writes_and_keeps_zero_apart_from_missing() {
+        assert_eq!(lifetime_written(&json!("85890185856000")), "85.9 TB");
+        assert_eq!(lifetime_written(&json!("54000000000000")), "54 TB");
+        // Above u64::MAX the counter only fits the string form; it stays in TB.
+        assert_eq!(
+            lifetime_written(&json!("1234567890123456789012345")),
+            "1234567890123.5 TB"
+        );
+        assert_eq!(lifetime_written(&json!(20_434_640_384_000_u64)), "20.4 TB");
+        assert_eq!(lifetime_written(&json!(1_500_000_000_u64)), "1.5 GB");
+        assert_eq!(lifetime_written(&json!(999)), "999 B");
+        assert_eq!(lifetime_written(&json!("0")), "0 B");
+        assert_eq!(lifetime_written(&json!(0)), "0 B");
+        for missing in [json!(null), json!(""), json!("n/a"), json!(-1), json!(1.5)] {
+            assert_eq!(lifetime_written(&missing), "—", "{missing}");
+        }
+
+        let disk = json!({
+            "id": "d1", "model": "Fixture NVMe", "type": "NVMe", "device": "/dev/nvme0",
+            "health": { "percent": 97 },
+            "metrics": { "temperature_c": 41, "written_bytes": "85890185856000" }
+        });
+        assert_eq!(
+            status_line(&disk),
+            "[d1] Fixture NVMe (NVMe) · health 97% · temp 41°C · written 85.9 TB · dev /dev/nvme0"
+        );
+        let mut unknown = disk.clone();
+        unknown["metrics"]["written_bytes"] = Value::Null;
+        assert!(status_line(&unknown).contains(" · written — · "));
+        let mut zero = disk;
+        zero["metrics"]["written_bytes"] = json!("0");
+        assert!(status_line(&zero).contains(" · written 0 B · "));
+    }
 
     fn vecs(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| (*s).to_owned()).collect()

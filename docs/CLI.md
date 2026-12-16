@@ -69,7 +69,7 @@ ssd-sentinel-cli status [--json] [--snapshot-dir <DIR>]
 ssd-sentinel --cli status [--json] [--snapshot-dir <DIR>]
 ```
 
-- **Default output:** One summary line per drive: `[<id>] <model> (<type>) · health <pct> · temp <°C> · dev <device>`.
+- **Default output:** One summary line per drive: `[<id>] <model> (<type>) · health <pct> · temp <°C> · written <total> · dev <device>`. `written` is the drive's lifetime host writes (`metrics.written_bytes` in the JSON) in decimal units (`B` to `TB`); a missing counter shows `—`, and a real zero shows `0 B`.
 - **`--json`:** Pretty-printed full core state JSON (`disks`, `partial_warnings`, `source`, `stale`, `engine`, etc.).
 
 ### `check` (Nagios / Zabbix / Cron / systemd Health Gate)
