@@ -66,9 +66,11 @@ pub(super) fn sanitize_dest_filename(raw: &str) -> String {
             !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
         })
         .collect();
-    let truncated: String = cleaned.trim().trim_matches('.').chars().take(120).collect();
+    // Only trailing dots are stripped (Windows rejects them); a leading dot is the Unix
+    // hidden-file marker and must survive (".bashrc", ".gitignore").
+    let truncated: String = cleaned.trim().chars().take(120).collect();
     let trimmed = truncated.trim().trim_end_matches('.');
-    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+    if trimmed.is_empty() || trimmed.bytes().all(|b| b == b'.') {
         "kurtarilan_dosya.bin".into()
     } else if is_windows_reserved_device_name(trimmed) {
         format!("_{trimmed}")
@@ -313,5 +315,26 @@ pub(super) fn read_item_bytes_readonly(
             }
         }
         _ => Err("Bu kurtarma kaynağı için doğrudan okuma desteklenmiyor.".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_dest_filename;
+
+    #[test]
+    fn sanitize_dest_filename_keeps_leading_dot_of_unix_hidden_files() {
+        assert_eq!(sanitize_dest_filename(".bashrc"), ".bashrc");
+        assert_eq!(sanitize_dest_filename(".gitignore"), ".gitignore");
+        assert_eq!(sanitize_dest_filename(".config.tar.gz"), ".config.tar.gz");
+    }
+
+    #[test]
+    fn sanitize_dest_filename_still_rejects_dot_only_names_and_trims_trailing_dots() {
+        assert_eq!(sanitize_dest_filename("."), "kurtarilan_dosya.bin");
+        assert_eq!(sanitize_dest_filename(".."), "kurtarilan_dosya.bin");
+        assert_eq!(sanitize_dest_filename("..."), "kurtarilan_dosya.bin");
+        assert_eq!(sanitize_dest_filename("report.txt."), "report.txt");
+        assert_eq!(sanitize_dest_filename("a/b/photo.jpg"), "photo.jpg");
     }
 }
