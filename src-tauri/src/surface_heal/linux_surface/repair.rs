@@ -259,6 +259,11 @@ pub(super) fn rewrite_file_atomic(p: &Path, meta: &std::fs::Metadata) -> Result<
             dst.write_all(&buf[..n]).map_err(|e| e.to_string())?;
             total_cp += n as u64;
         }
+        // The refresh must not alter user-visible file times (backups, rsync, make and
+        // "last used" heuristics would otherwise treat every healed file as modified).
+        if let Some(t) = orig_mtime {
+            dst.set_modified(t).map_err(|e| e.to_string())?;
+        }
         dst.sync_all().map_err(|e| e.to_string())?;
         if linux_priv::is_root() {
             // Keep the original owner when running as root (best effort, like chmod below).
@@ -770,6 +775,32 @@ mod tests {
         assert_eq!(after_meta.permissions().mode() & 0o777, 0o640);
         assert_eq!(std::fs::read(&file_path).unwrap(), payload);
         assert!(!has_temp_refresh_files(dir.path()));
+    }
+
+    #[test]
+    fn rewrite_file_atomic_preserves_modification_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("old.dat");
+        std::fs::write(&file_path, b"unchanged payload").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&file_path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        let before_meta = std::fs::symlink_metadata(&file_path).unwrap();
+        assert_eq!(before_meta.modified().unwrap(), old);
+        rewrite_file_atomic(&file_path, &before_meta).unwrap();
+
+        let after_meta = std::fs::symlink_metadata(&file_path).unwrap();
+        assert_ne!(after_meta.ino(), before_meta.ino());
+        assert_eq!(
+            after_meta.modified().unwrap(),
+            old,
+            "a sector refresh must not change the file's mtime"
+        );
     }
 
     #[test]
