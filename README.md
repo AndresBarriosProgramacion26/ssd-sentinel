@@ -223,6 +223,8 @@ npm run tauri -- build --bundles nsis
 
 ## Contribute & Help Shape SSD Sentinel
 
+[Find a first contribution](docs/FIRST_CONTRIBUTIONS.md) in Rust or TypeScript. You can reproduce many issues with three recorded sample drives.
+
 [Try the fixture walkthrough](CONTRIBUTING.md#first-contribution-without-a-spare-drive) or [browse open tasks](https://github.com/yuefdev/ssd-sentinel/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22).
 
 - Read [`ROADMAP.md`](ROADMAP.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/SAFETY_SPEC.md`](docs/SAFETY_SPEC.md), [`docs/LINUX.md`](docs/LINUX.md), [`docs/CLI.md`](docs/CLI.md), [`docs/HEALTH_SCORING.md`](docs/HEALTH_SCORING.md), and [`CONTRIBUTING.md`](CONTRIBUTING.md)

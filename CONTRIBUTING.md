@@ -6,6 +6,8 @@ Thank you for helping improve **SSD Sentinel**! Before making changes—especial
 
 ## First contribution without a spare drive
 
+[Choose a first issue](docs/FIRST_CONTRIBUTIONS.md) by language and see examples of small, testable changes.
+
 Run this from the repository root with stable Rust and a C/C++ build toolchain. The CLI reads synthetic SMART fixtures. No administrator privileges or physical drive tests are needed.
 
 ```sh
