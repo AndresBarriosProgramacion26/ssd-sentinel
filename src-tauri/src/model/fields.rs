@@ -130,12 +130,18 @@ pub(super) fn nvme_field(key: &str) -> (&str, &str) {
 
 pub(super) fn sata_stat_sectors(s: &Value, target: &str) -> Option<String> {
     let pages = s.pointer("/ata_device_statistics/pages")?.as_array()?;
+    let sector_bytes = s["logical_block_size"]
+        .as_u64()
+        .filter(|&size| size > 0)
+        .unwrap_or(512);
     for page in pages {
         if let Some(table) = page["table"].as_array() {
             for row in table {
                 if row["name"].as_str() == Some(target) {
                     if let Some(n) = unsigned(&row["value"]).and_then(|v| v.parse::<u128>().ok()) {
-                        return n.checked_mul(512).map(|v| v.to_string());
+                        return n
+                            .checked_mul(u128::from(sector_bytes))
+                            .map(|v| v.to_string());
                     }
                 }
             }
@@ -167,7 +173,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn sata_stat_sectors_multiplies_logical_sectors_by_512() {
+    fn sata_stat_sectors_defaults_to_512_without_block_size() {
         let snap = json!({
             "ata_device_statistics": {
                 "pages": [{
@@ -187,6 +193,30 @@ mod tests {
             Some("128000")
         );
         assert_eq!(sata_stat_sectors(&snap, "Missing Metric"), None);
+    }
+
+    #[test]
+    fn sata_stat_sectors_uses_logical_not_physical_block_size() {
+        let mut snap = json!({
+            "physical_block_size": 4096,
+            "ata_device_statistics": {
+                "pages": [{"table": [
+                    {"name": "Logical Sectors Written", "value": 1000},
+                    {"name": "Logical Sectors Read", "value": 250}
+                ]}]
+            }
+        });
+        for (logical, written, read) in [(4096, "4096000", "1024000"), (512, "512000", "128000")] {
+            snap["logical_block_size"] = json!(logical);
+            assert_eq!(
+                sata_stat_sectors(&snap, "Logical Sectors Written").as_deref(),
+                Some(written)
+            );
+            assert_eq!(
+                sata_stat_sectors(&snap, "Logical Sectors Read").as_deref(),
+                Some(read)
+            );
+        }
     }
 
     #[test]

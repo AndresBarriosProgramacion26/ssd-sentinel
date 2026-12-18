@@ -324,6 +324,29 @@ test("overviewView and smartView render localized HTML with XSS escaping", () =>
   assert.ok(ovTr.includes("96<small>%</small>"));
 });
 
+test("SMART filters keep the inspector and highlighted row in sync", () => {
+  const disk = sampleDisk();
+  disk.smart.push({ ...disk.smart[0], id: "197", original: "Current_Pending_Sector", level: "warning" });
+  const props = { disk, state: null, search: "", filter: "all", sort: "id", field: "5", advanced: false };
+  setLang("en");
+  try {
+    for (const change of [{ search: "Current_Pending_Sector" }, { filter: "warnings" }]) {
+      const html = smartView({ ...props, ...change });
+      assert.match(html, /<tr class="highlighted">/);
+      assert.ok(html.includes('<dt>Attribute ID</dt><dd class="mono">197</dd>'));
+    }
+
+    const noMatch = smartView({ ...props, search: "no-such-attribute" });
+    assert.ok(!noMatch.includes("<dt>Attribute ID</dt>"));
+    assert.ok(!noMatch.includes("The device reported no SMART rows"));
+    assert.ok(noMatch.includes('<aside class="smart-inspector card"><div class="empty-state">'));
+    assert.ok(smartView(props).includes('<dt>Attribute ID</dt><dd class="mono">5</dd>'));
+    assert.ok(smartView({ ...props, disk: { ...disk, smart: [] } }).includes("The device reported no SMART rows"));
+  } finally {
+    setLang("tr");
+  }
+});
+
 test("historyView renders samples, charts, and events with escaping", () => {
   const d = sampleDisk();
   const st = sampleState();
@@ -369,6 +392,27 @@ test("historyView renders samples, charts, and events with escaping", () => {
   const htmlTr = historyView({ disk: d, state: st, history, events });
   assert.ok(htmlTr.includes("2 ölçüm"));
   assert.ok(htmlTr.includes("Olay günlüğü"));
+});
+
+test("history event times keep the active locale and invalid-date fallback across renders", () => {
+  const disk = sampleDisk();
+  const times = ["2026-05-08T00:00:00Z", "not-a-date", "2026-12-10T22:53:00Z"];
+  const events = times.map((time, id) => ({
+    time, id, disk_id: disk.id, level: "info", code: "TEST", message: "Sample",
+  }));
+  for (const lang of ["en", "tr", "en"] as const) {
+    setLang(lang);
+    const html = historyView({ disk, state: null, history: [], events });
+    const rendered = Array.from(html.matchAll(/<time>(.*?)<\/time>/g), (m) => m[1]);
+    const expected = times.map((time) => {
+      const value = new Date(time);
+      if (Number.isNaN(value.getTime())) return lang === "en" ? "Not read yet" : "Henüz okunmadı";
+      return value.toLocaleString(lang === "en" ? "en-US" : "tr-TR", {
+        day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
+      });
+    });
+    assert.deepEqual(rendered, expected);
+  }
 });
 
 test("toolsView and quickOpenCard reflect platform, update status, and write guard", () => {
