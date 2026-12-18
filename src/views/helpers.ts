@@ -21,16 +21,25 @@ import type { AppState, Block, Disk, Job, OptimizationRecord, Volume } from "../
 export const fmt = (v: unknown, digits = 0) => f(v, digits, getLang());
 export const fmtBytes = (v: unknown) => bytes(v, getLang());
 
-export const date = (v: string | null | undefined) => {
+const dateOptions: Intl.DateTimeFormatOptions = {
+  day: "2-digit",
+  month: "short",
+  hour: "2-digit",
+  minute: "2-digit",
+};
+export const createDateFormatter = (lang: Lang) =>
+  new Intl.DateTimeFormat(localeTag(lang), dateOptions);
+
+export const date = (
+  v: string | null | undefined,
+  formatter?: Intl.DateTimeFormat,
+) => {
   if (!v) return L("Henüz okunmadı", "Not read yet");
   const parsed = new Date(v);
   if (Number.isNaN(parsed.getTime())) return L("Henüz okunmadı", "Not read yet");
-  return parsed.toLocaleString(localeTag(getLang()), {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return formatter
+    ? formatter.format(parsed)
+    : parsed.toLocaleString(localeTag(getLang()), dateOptions);
 };
 
 export const recoverySourceLabel = (src: string, lang: Lang): string =>

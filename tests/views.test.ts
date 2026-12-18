@@ -394,6 +394,27 @@ test("historyView renders samples, charts, and events with escaping", () => {
   assert.ok(htmlTr.includes("Olay günlüğü"));
 });
 
+test("history event times keep the active locale and invalid-date fallback across renders", () => {
+  const disk = sampleDisk();
+  const times = ["2026-05-08T00:00:00Z", "not-a-date", "2026-12-10T22:53:00Z"];
+  const events = times.map((time, id) => ({
+    time, id, disk_id: disk.id, level: "info", code: "TEST", message: "Sample",
+  }));
+  for (const lang of ["en", "tr", "en"] as const) {
+    setLang(lang);
+    const html = historyView({ disk, state: null, history: [], events });
+    const rendered = Array.from(html.matchAll(/<time>(.*?)<\/time>/g), (m) => m[1]);
+    const expected = times.map((time) => {
+      const value = new Date(time);
+      if (Number.isNaN(value.getTime())) return lang === "en" ? "Not read yet" : "Henüz okunmadı";
+      return value.toLocaleString(lang === "en" ? "en-US" : "tr-TR", {
+        day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit",
+      });
+    });
+    assert.deepEqual(rendered, expected);
+  }
+});
+
 test("toolsView and quickOpenCard reflect platform, update status, and write guard", () => {
   const d = sampleDisk();
   const winState = sampleState({ platform: "windows", read_only_guard: true });
