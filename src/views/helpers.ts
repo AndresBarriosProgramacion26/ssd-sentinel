@@ -118,16 +118,15 @@ export function chart(
   const y = (v: number) => 90 - ((v - min) / Math.max(1, max - min)) * 65;
   const x = (i: number) => 12 + (i / Math.max(1, points.length - 1)) * 576;
   const commands: string[] = [];
-  let pen = false;
-  points.forEach((v, i) => {
-    if (v === null || !Number.isFinite(v)) {
-      pen = false;
-      return;
-    }
-    commands.push(`${pen ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`);
-    pen = true;
+  const markers: string[] = [];
+  known.forEach(({ v, i }, k) => {
+    const connected = known[k - 1]?.i === i - 1;
+    const cx = x(i), cy = y(v);
+    commands.push(`${connected ? "L" : "M"}${cx.toFixed(1)},${cy.toFixed(1)}`);
+    if (!connected && known[k + 1]?.i !== i + 1)
+      markers.push(`<circle cx="${cx}" cy="${cy}" r="3" fill="${e(colour)}"/>`);
   });
-  return `<svg class="line-chart" viewBox="0 0 600 110" preserveAspectRatio="none" role="img" aria-label="${e(label)}"><path d="M0 25h600M0 55h600M0 90h600" class="chart-grid"/><path d="${commands.join(" ")}" stroke="${e(colour)}" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/>${known.length === 1 ? `<circle cx="${x(known[0].i)}" cy="${y(known[0].v)}" r="3" fill="${e(colour)}"/>` : ""}</svg>`;
+  return `<svg class="line-chart" viewBox="0 0 600 110" preserveAspectRatio="none" role="img" aria-label="${e(label)}"><path d="M0 25h600M0 55h600M0 90h600" class="chart-grid"/><path d="${commands.join(" ")}" stroke="${e(colour)}" stroke-width="2.5" fill="none" vector-effect="non-scaling-stroke"/>${markers.join("")}</svg>`;
 }
 
 export function heading(

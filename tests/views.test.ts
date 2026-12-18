@@ -1540,6 +1540,27 @@ test("smartTierCard and devWorkspaceCard render companion pairing, candidates, m
   setLang("tr");
 });
 
+test("chart draws markers only for isolated readings and never connects across gaps", () => {
+  function strokes(points: (number | null)[]) {
+    const svg = chart(points);
+    const path = svg.match(/<path d="([^"]+)" stroke=/)?.[1] ?? "";
+    const markers = Array.from(svg.matchAll(/<circle cx="([^"]+)" cy="([^"]+)"/g),
+      ([, x, y]) => [Number(x), Number(y)]);
+    return { commands: path.match(/[ML]/g) ?? [], markers };
+  }
+
+  assert.deepEqual(strokes([40, null, 45]), {
+    commands: ["M", "M"], markers: [[12, 90], [588, 25]],
+  });
+  assert.deepEqual(strokes([40, 41, null, 45]), {
+    commands: ["M", "L", "M"], markers: [[588, 25]],
+  });
+  assert.deepEqual(strokes([null, 42, Number.NaN]), {
+    commands: ["M"], markers: [[300, 90]],
+  });
+  assert.deepEqual(strokes([null, null]), { commands: [], markers: [] });
+});
+
 test("fullScanEstimate, deepRecoveryEstimateFor, chart, and jobHistory handle edge cases", () => {
   setLang("en");
   const nvme = sampleDisk();
