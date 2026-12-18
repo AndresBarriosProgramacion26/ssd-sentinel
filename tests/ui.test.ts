@@ -578,6 +578,25 @@ test("aiNaturalFilter recognizes English semantic tokens", () => {
   );
 });
 
+test("aiNaturalFilter matches Office extensions exactly without changing filename searches", () => {
+  const items = [
+    { name: "report.DOCX", extension: "DOCX", original_path: "/office/report.DOCX" },
+    { name: "notes.docx", extension: "docx", original_path: "/office/notes.docx" },
+    { name: "budget.XLSX", extension: ".XLSX", original_path: "/office/budget.XLSX" },
+    { name: "slides.PPTX", extension: "PPTX", original_path: "/office/slides.PPTX" },
+    { name: "report.docx.bak", extension: "bak", original_path: "/office/report.docx.bak" },
+    { name: "index.txt", extension: "txt", original_path: "/drafts.docx/index.txt" },
+  ].map((item) => ({ ...item, category: "document", confidence: 90 }));
+  const names = (query: string) => aiNaturalFilter(items, query).map((item) => item.name);
+
+  assert.deepEqual(names(".DoCx"), ["report.DOCX", "notes.docx"]);
+  assert.deepEqual(names("xLsX"), ["budget.XLSX"]);
+  assert.deepEqual(names(".pPtX"), ["slides.PPTX"]);
+  assert.deepEqual(names("report"), ["report.DOCX", "report.docx.bak"]);
+  assert.deepEqual(names("report.docx.bak"), ["report.docx.bak"]);
+  assert.deepEqual(names("document .docx report"), ["report.DOCX"]);
+});
+
 test("canStart and canMaintain block disks with read_incomplete true", () => {
   const liveState = {
     source: "live",
