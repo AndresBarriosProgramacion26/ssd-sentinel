@@ -217,6 +217,7 @@ th{{color:#929da7;font-weight:600}}.mono{{font-family:Consolas,monospace}}
 <div class=\"kv\"><span>{}</span><strong>{}</strong></div>
 <div class=\"kv\"><span>{}</span><strong>{}</strong></div>
 <div class=\"kv\"><span>{}</span><strong>{}</strong></div>
+<div class=\"kv\"><span>{}</span><strong>{}</strong></div>
 <div class=\"kv\"><span>{}</span><strong class=\"mono\">{} · {}</strong></div>
 <div class=\"kv\"><span>{}</span><strong>{}{}</strong></div>
 <div class=\"kv\"><span>{}</span><strong>{} · {}</strong></div>
@@ -236,6 +237,8 @@ th{{color:#929da7;font-weight:600}}.mono{{font-family:Consolas,monospace}}
                 html_escape(&fmt_bytes(&disk["metrics"]["capacity_bytes"])),
                 t("Toplam Yazılan", "Total Written"),
                 html_escape(&fmt_bytes(&disk["metrics"]["written_bytes"])),
+                t("Toplam Okunan", "Total Read"),
+                html_escape(&fmt_bytes(&disk["metrics"]["read_bytes"])),
                 t("Seri / Firmware", "Serial / Firmware"),
                 html_escape(serial),
                 html_escape(firmware),
@@ -452,6 +455,34 @@ mod tests {
             !html.chars().any(|c| turkish.contains(&c)),
             "English report leaked Turkish characters"
         );
+    }
+
+    #[test]
+    fn html_report_pairs_lifetime_reads_and_writes_in_both_languages() {
+        for (language, written, read) in [
+            ("en", "Total Written", "Total Read"),
+            ("tr", "Toplam Yazılan", "Toplam Okunan"),
+        ] {
+            for (read_bytes, expected) in [
+                (Some(json!("2500000")), "2.5 MB"),
+                (Some(json!(0)), "0.0 B"),
+                (None, "—"),
+            ] {
+                let mut metrics = json!({"written_bytes": 1500});
+                if let Some(value) = read_bytes {
+                    metrics["read_bytes"] = value;
+                }
+                let state = json!({
+                    "language": language,
+                    "disks": [{"serial": "SYNTHETIC001", "metrics": metrics}]
+                });
+                let html = render_html_report("snapshot", &state, None, true);
+                assert!(html.contains(&format!("{written}</span><strong>1.5 KB</strong>")));
+                assert!(html.contains(&format!("{read}</span><strong>{expected}</strong>")));
+                assert!(!html.contains("SYNTHETIC001"));
+                assert!(html.contains(&mask_serial("SYNTHETIC001")));
+            }
+        }
     }
 
     #[test]
