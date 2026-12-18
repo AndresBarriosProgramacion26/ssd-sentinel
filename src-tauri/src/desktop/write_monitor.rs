@@ -284,6 +284,50 @@ mod tests {
     }
 
     #[test]
+    fn write_alert_cooldown_is_per_drive() {
+        let mut monitor = Monitor::default();
+        let t = Instant::now();
+        let drive = |id: &str, model: &str, gib: u128| {
+            json!({
+                "id": id, "model": model, "stable_identity": true,
+                "metrics": {"written_bytes": (gib * GIB).to_string()}
+            })
+        };
+        let state = |sec: u64, a, b| {
+            json!({
+                "source": "live", "stale": false, "updated_at": sec.to_string(),
+                "disks": [drive("nvme-1", "Drive A", a), drive("nvme-2", "Drive B", b)]
+            })
+        };
+
+        assert!(monitor
+            .evaluate(true, &state(0, 100, 100), t, Writers::new)
+            .is_empty());
+
+        let alerts = monitor.evaluate(
+            true,
+            &state(60, 110, 104),
+            t + Duration::from_secs(60),
+            Writers::new,
+        );
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].model, "Drive A");
+        assert_eq!(alerts[0].bytes, LIMIT);
+        assert_eq!(alerts[0].seconds, 60);
+
+        let alerts = monitor.evaluate(
+            true,
+            &state(120, 120, 110),
+            t + Duration::from_secs(120),
+            Writers::new,
+        );
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].model, "Drive B");
+        assert_eq!(alerts[0].bytes, LIMIT);
+        assert_eq!(alerts[0].seconds, 120);
+    }
+
+    #[test]
     fn disabled_replay_stale_and_duplicate_samples_never_scan_processes() {
         let mut monitor = Monitor::default();
         let t = Instant::now();
