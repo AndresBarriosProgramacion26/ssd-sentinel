@@ -59,7 +59,10 @@ pub fn normalise_with_mode(s: &Value, strict: bool) -> Disk {
     };
     let h = health_with_mode(s, strict);
     let log = &s["nvme_smart_health_information_log"];
-    let choose = |a: &Value, b: &Value| metric(if a.is_null() { b } else { a });
+    let first_metric = |primary: &Value, backup: &Value| match metric(primary) {
+        Value::Null => metric(backup),
+        valid => valid,
+    };
     let bytes = |v: &Value| {
         unsigned(v)
             .and_then(|v| v.parse::<u128>().ok())
@@ -76,16 +79,12 @@ pub fn normalise_with_mode(s: &Value, strict: bool) -> Disk {
             sata_stat_sectors(s, "Logical Sectors Read").or_else(|| sata_attr_bytes(s, 242))
         })?
     });
-    let temperature = match metric(&s["temperature"]["current"]) {
-        Value::Null => metric(&log["temperature"]),
-        current => current,
-    };
     let metrics = json!({
-        "temperature_c": temperature,
+        "temperature_c": first_metric(&s["temperature"]["current"], &log["temperature"]),
         "temperature_limit_c": metric(&s["temperature"]["op_limit_max"]),
-        "capacity_bytes": choose(&s["user_capacity"]["bytes"], &s["nvme_total_capacity"]),
-        "power_on_hours": choose(&s["power_on_time"]["hours"], &log["power_on_hours"]),
-        "power_cycles": choose(&s["power_cycle_count"], &log["power_cycles"]),
+        "capacity_bytes": first_metric(&s["user_capacity"]["bytes"], &s["nvme_total_capacity"]),
+        "power_on_hours": first_metric(&s["power_on_time"]["hours"], &log["power_on_hours"]),
+        "power_cycles": first_metric(&s["power_cycle_count"], &log["power_cycles"]),
         "written_bytes": written_bytes, "read_bytes": read_bytes,
         "percentage_used": metric(&log["percentage_used"]), "media_errors": metric(&log["media_errors"]),
         "unsafe_shutdowns": metric(&log["unsafe_shutdowns"])
@@ -436,6 +435,36 @@ mod tests {
             snapshot["temperature"] = json!({ "current": current, "op_limit_max": 80 });
             snapshot["nvme_smart_health_information_log"]["temperature"] = log;
             assert_eq!(normalise(&snapshot).metrics["temperature_c"], expected);
+        }
+    }
+
+    #[test]
+    fn nvme_metrics_use_the_first_valid_source() {
+        for (primary, backup, expected) in [
+            (Some(json!("N/A")), json!(42), json!(42)),
+            (None, json!(42), json!(42)),
+            (Some(Value::Null), json!(42), json!(42)),
+            (Some(json!(17)), json!(42), json!(17)),
+            (Some(json!(0)), json!(42), json!(0)),
+            (Some(json!("N/A")), json!(-1), Value::Null),
+        ] {
+            let mut snapshot = json!({
+                "device": { "protocol": "NVMe" },
+                "nvme_total_capacity": backup,
+                "nvme_smart_health_information_log": {
+                    "power_on_hours": backup,
+                    "power_cycles": backup
+                }
+            });
+            if let Some(value) = &primary {
+                snapshot["user_capacity"]["bytes"] = value.clone();
+                snapshot["power_on_time"]["hours"] = value.clone();
+                snapshot["power_cycle_count"] = value.clone();
+            }
+            let metrics = normalise(&snapshot).metrics;
+            for name in ["capacity_bytes", "power_on_hours", "power_cycles"] {
+                assert_eq!(metrics[name], expected, "{name}: primary={primary:?}");
+            }
         }
     }
 
