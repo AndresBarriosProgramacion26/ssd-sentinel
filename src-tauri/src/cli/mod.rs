@@ -141,10 +141,10 @@ pub fn evaluate_health_check(
         if let Some(t) = temp_c {
             if t >= crit_temp {
                 sev = sev.max(2);
-                reasons.push(format!("temp {t:.0}C >= crit {crit_temp:.0}C"));
+                reasons.push(format!("temp {t}C >= crit {crit_temp}C"));
             } else if t >= warn_temp {
                 sev = sev.max(1);
-                reasons.push(format!("temp {t:.0}C >= warn {warn_temp:.0}C"));
+                reasons.push(format!("temp {t}C >= warn {warn_temp}C"));
             }
         }
         if read_incomplete {
@@ -158,7 +158,7 @@ pub fn evaluate_health_check(
         if let Some(p) = health_pct {
             if p < min_health {
                 sev = sev.max(1);
-                reasons.push(format!("health {p:.0}% < min {min_health:.0}%"));
+                reasons.push(format!("health {p}% < min {min_health}%"));
             }
         }
         max_sev = max_sev.max(sev);
@@ -1243,6 +1243,36 @@ mod tests {
         let (code, report) = evaluate_health_check(&state, 55.0, 65.0, 50.0);
         assert_eq!(code, 2);
         assert_eq!(report["drives"][0]["status"], "critical");
+    }
+
+    #[test]
+    fn check_reasons_preserve_fractional_and_whole_values() {
+        let mut state = json!({"disks": [{
+            "health": {"status": "ok", "percent": 95},
+            "metrics": {"temperature_c": 54.8}
+        }]});
+
+        let (code, report) = evaluate_health_check(&state, 54.6, 65.0, 95.4);
+        assert_eq!(code, 1);
+        assert_eq!(
+            report["drives"][0]["reasons"],
+            json!(["temp 54.8C >= warn 54.6C", "health 95% < min 95.4%"])
+        );
+
+        let (code, report) = evaluate_health_check(&state, 50.0, 54.8, 95.0);
+        assert_eq!(code, 2);
+        assert_eq!(
+            report["drives"][0]["reasons"],
+            json!(["temp 54.8C >= crit 54.8C"])
+        );
+
+        state["disks"][0]["metrics"]["temperature_c"] = json!(56);
+        let (code, report) = evaluate_health_check(&state, 55.0, 65.0, 96.0);
+        assert_eq!(code, 1);
+        assert_eq!(
+            report["drives"][0]["reasons"],
+            json!(["temp 56C >= warn 55C", "health 95% < min 96%"])
+        );
     }
 
     #[test]
