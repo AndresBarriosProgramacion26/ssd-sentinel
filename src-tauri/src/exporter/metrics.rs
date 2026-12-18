@@ -46,12 +46,15 @@ pub fn render_prometheus_metrics(
     last_refresh_unix: u64,
 ) -> ExporterSnapshot {
     let stale = state["stale"].as_bool().unwrap_or(false);
-    let disks = state["disks"].as_array().cloned().unwrap_or_default();
+    let disks = state["disks"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
     let (overall_code, check_report) =
         cli::evaluate_health_check(state, warn_temp, crit_temp, min_health);
     let check_drives = check_report["drives"]
         .as_array()
-        .cloned()
+        .map(Vec::as_slice)
         .unwrap_or_default();
     let up = i32::from(!stale && !disks.is_empty());
 
@@ -152,24 +155,19 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_min_health_threshold_percent {min_health}"
     );
 
-    struct DriveLabels {
-        labels: String,
-    }
-    let drive_labels: Vec<DriveLabels> = disks
+    let drive_labels: Vec<String> = disks
         .iter()
         .map(|d| {
             let id = d["id"].as_str().unwrap_or("");
             let device = d["device"].as_str().unwrap_or("");
             let model = d["model"].as_str().unwrap_or("Unknown");
             let kind = d["type"].as_str().unwrap_or("Unknown");
-            DriveLabels {
-                labels: format_labels(&[
-                    ("id", id),
-                    ("device", device),
-                    ("model", model),
-                    ("type", kind),
-                ]),
-            }
+            format_labels(&[
+                ("id", id),
+                ("device", device),
+                ("model", model),
+                ("type", kind),
+            ])
         })
         .collect();
 
@@ -188,7 +186,7 @@ pub fn render_prometheus_metrics(
                     "warning" => 1,
                     _ => 0,
                 });
-            let _ = writeln!(out, "ssd_sentinel_drive_check_severity{} {sev}", dl.labels);
+            let _ = writeln!(out, "ssd_sentinel_drive_check_severity{dl} {sev}");
         }
 
         let _ = writeln!(
@@ -198,7 +196,7 @@ pub fn render_prometheus_metrics(
         let _ = writeln!(out, "# TYPE ssd_sentinel_drive_read_incomplete gauge");
         for (d, dl) in disks.iter().zip(&drive_labels) {
             let inc = i32::from(d["read_incomplete"].as_bool().unwrap_or(false));
-            let _ = writeln!(out, "ssd_sentinel_drive_read_incomplete{} {inc}", dl.labels);
+            let _ = writeln!(out, "ssd_sentinel_drive_read_incomplete{dl} {inc}");
         }
     }
 
@@ -207,11 +205,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_health_percent",
         "gauge",
         "Estimated remaining drive health/endurance percentage (0-100).",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["health"]["percent"]),
     );
     emit_optional_family(
@@ -219,11 +214,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_temperature_celsius",
         "gauge",
         "Current drive temperature in degrees Celsius.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["temperature_c"]),
     );
     emit_optional_family(
@@ -231,11 +223,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_capacity_bytes",
         "gauge",
         "Reported physical drive capacity in bytes.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["capacity_bytes"]),
     );
     emit_optional_family(
@@ -243,11 +232,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_power_on_hours",
         "gauge",
         "Cumulative drive power-on hours.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["power_on_hours"]),
     );
     emit_optional_family(
@@ -255,11 +241,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_power_cycles_total",
         "counter",
         "Cumulative drive power cycle count.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["power_cycles"]),
     );
     emit_optional_family(
@@ -267,11 +250,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_written_bytes_total",
         "counter",
         "Cumulative host bytes written reported by SMART.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["written_bytes"]),
     );
     emit_optional_family(
@@ -279,11 +259,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_read_bytes_total",
         "counter",
         "Cumulative host bytes read reported by SMART.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["read_bytes"]),
     );
     emit_optional_family(
@@ -291,11 +268,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_percentage_used",
         "gauge",
         "NVMe SMART percentage_used endurance counter.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["percentage_used"]),
     );
     emit_optional_family(
@@ -303,11 +277,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_media_errors_total",
         "counter",
         "Cumulative NVMe media and data integrity errors.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["media_errors"]),
     );
     emit_optional_family(
@@ -315,11 +286,8 @@ pub fn render_prometheus_metrics(
         "ssd_sentinel_drive_unsafe_shutdowns_total",
         "counter",
         "Cumulative unsafe shutdown count.",
-        &disks,
-        &drive_labels
-            .iter()
-            .map(|d| d.labels.as_str())
-            .collect::<Vec<_>>(),
+        disks,
+        &drive_labels,
         |d| json_num(&d["metrics"]["unsafe_shutdowns"]),
     );
 
@@ -348,30 +316,53 @@ fn emit_optional_family<F>(
     metric_type: &str,
     help: &str,
     disks: &[Value],
-    labels: &[&str],
+    labels: &[String],
     extract: F,
 ) where
     F: Fn(&Value) -> Option<f64>,
 {
-    let mut lines = Vec::new();
-    for (d, lbl) in disks.iter().zip(labels) {
-        if let Some(val) = extract(d) {
-            lines.push(format!("{name}{lbl} {val}"));
-        }
-    }
-    if lines.is_empty() {
+    let mut samples = disks
+        .iter()
+        .zip(labels)
+        .filter_map(|(d, label)| extract(d).map(|value| (label, value)))
+        .peekable();
+    if samples.peek().is_none() {
         return;
     }
     let _ = writeln!(out, "# HELP {name} {help}");
     let _ = writeln!(out, "# TYPE {name} {metric_type}");
-    for line in lines {
-        let _ = writeln!(out, "{line}");
+    for (label, value) in samples {
+        let _ = writeln!(out, "{name}{label} {value}");
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optional_metric_families_only_include_present_samples_in_drive_order() {
+        let state = json!({ "disks": [
+            {"id": "first"},
+            {"id": "second", "metrics": {"temperature_c": 0}},
+            {"id": "third", "metrics": {"temperature_c": 41}}
+        ] });
+        let snap = render_prometheus_metrics(&state, 55.0, 65.0, 50.0, 0.0, 100);
+        let temperatures: Vec<_> = snap
+            .metrics_text
+            .lines()
+            .filter(|line| line.contains("ssd_sentinel_drive_temperature_celsius"))
+            .collect();
+        assert_eq!(temperatures, [
+            "# HELP ssd_sentinel_drive_temperature_celsius Current drive temperature in degrees Celsius.",
+            "# TYPE ssd_sentinel_drive_temperature_celsius gauge",
+            r#"ssd_sentinel_drive_temperature_celsius{id="second",device="",model="Unknown",type="Unknown"} 0"#,
+            r#"ssd_sentinel_drive_temperature_celsius{id="third",device="",model="Unknown",type="Unknown"} 41"#,
+        ]);
+        assert!(!snap
+            .metrics_text
+            .contains("ssd_sentinel_drive_media_errors_total"));
+    }
 
     #[test]
     fn render_prometheus_metrics_sanitizes_non_finite_and_negative_scrape_duration() {
