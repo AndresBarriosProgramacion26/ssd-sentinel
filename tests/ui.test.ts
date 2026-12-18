@@ -39,7 +39,12 @@ import {
 
 test("missing numbers stay unknown while known zero remains visible", () => {
   assert.equal(format(null), "—");
+  assert.equal(format(""), "—");
+  assert.equal(format("   "), "—");
+  assert.equal(format("\t\n"), "—");
   assert.equal(format(0), "0");
+  assert.equal(format("0"), "0");
+  assert.equal(format(" 42 "), "42");
   assert.equal(bytes(null), "—");
   assert.equal(bytes(""), "—");
   assert.equal(bytes("   "), "—");
