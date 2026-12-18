@@ -117,15 +117,11 @@ fn history_reopens_preserves_replay_time_and_deduplicates_capture() {
         store
             .record(std::slice::from_ref(&d), "replay:test")
             .unwrap();
-        assert_eq!(
-            store
-                .history(&d.id, "replay:test")
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
+        let history = store.history(&d.id, "replay:test").unwrap();
+        assert_eq!(history.as_array().unwrap().len(), 1);
+        assert_eq!(history[0]["time"], "2026-10-21T03:38:45+00:00");
+        assert_eq!(history[0]["health_percent"], 73);
+        assert_eq!(history[0]["counters"]["unsafe_shutdowns"], "1438");
         assert!(store
             .history(&d.id, "live")
             .unwrap()
