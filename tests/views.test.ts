@@ -324,6 +324,27 @@ test("overviewView and smartView render localized HTML with XSS escaping", () =>
   assert.ok(ovTr.includes("96<small>%</small>"));
 });
 
+test("SMART raw sorting exposes direction and keeps a stable keyboard control in both languages", () => {
+  const props = { disk: sampleDisk(), state: null, search: "", filter: "all", sort: "id", field: "5", advanced: false };
+  try {
+    for (const [lang, label] of [["en", "Raw value"], ["tr", "Ham değer"]] as const) {
+      setLang(lang);
+      for (const [sort, direction, arrow] of [
+        ["id", "", "↕"], ["raw-asc", "ascending", "↑"], ["raw-desc", "descending", "↓"],
+      ] as const) {
+        const html = smartView({ ...props, sort });
+        const headers = html.match(/<thead>[\s\S]*?<\/thead>/)?.[0] ?? "";
+        const expected = direction ? ' aria-sort="' + direction + '"' : "";
+        assert.ok(headers.includes('<th scope="col"' + expected + '><button type="button" id="smart-raw-sort" data-action="sort-raw">' +
+          label + ' <span aria-hidden="true">' + arrow + '</span></button></th>'));
+        assert.equal((headers.match(/aria-sort=/g) ?? []).length, direction ? 1 : 0);
+      }
+    }
+  } finally {
+    setLang("tr");
+  }
+});
+
 test("SMART filters keep the inspector and highlighted row in sync", () => {
   const disk = sampleDisk();
   disk.smart.push({ ...disk.smart[0], id: "197", original: "Current_Pending_Sector", level: "warning" });
