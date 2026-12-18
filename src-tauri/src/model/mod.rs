@@ -76,8 +76,12 @@ pub fn normalise_with_mode(s: &Value, strict: bool) -> Disk {
             sata_stat_sectors(s, "Logical Sectors Read").or_else(|| sata_attr_bytes(s, 242))
         })?
     });
+    let temperature = match metric(&s["temperature"]["current"]) {
+        Value::Null => metric(&log["temperature"]),
+        current => current,
+    };
     let metrics = json!({
-        "temperature_c": choose(&s["temperature"]["current"], &log["temperature"]),
+        "temperature_c": temperature,
         "temperature_limit_c": metric(&s["temperature"]["op_limit_max"]),
         "capacity_bytes": choose(&s["user_capacity"]["bytes"], &s["nvme_total_capacity"]),
         "power_on_hours": choose(&s["power_on_time"]["hours"], &log["power_on_hours"]),
@@ -417,6 +421,22 @@ mod tests {
                 ]
             }
         })
+    }
+
+    #[test]
+    fn nvme_temperature_uses_the_first_valid_live_reading() {
+        for (current, log, expected) in [
+            (json!("N/A"), json!(47), json!(47)),
+            (Value::Null, json!(47), json!(47)),
+            (json!(32), json!(47), json!(32)),
+            (json!(0), json!(47), json!(0)),
+            (json!("N/A"), Value::Null, Value::Null),
+        ] {
+            let mut snapshot = sample_nvme_json("1.4");
+            snapshot["temperature"] = json!({ "current": current, "op_limit_max": 80 });
+            snapshot["nvme_smart_health_information_log"]["temperature"] = log;
+            assert_eq!(normalise(&snapshot).metrics["temperature_c"], expected);
+        }
     }
 
     #[test]
