@@ -383,7 +383,7 @@ export function surfaceView(props: SurfaceViewProps): string {
     ${stepItems
       .map(
         ([num, title, desc, st]) =>
-          `<li class="surface-step step-${st}"><span class="step-badge">${st === "done" ? icon("check") : num}</span><div><strong>${num}. ${e(title)}</strong><small>${e(desc)}</small></div></li>`,
+          `<li class="surface-step step-${st}"${st === "active" ? ' aria-current="step"' : ""}><span class="step-badge">${st === "done" ? icon("check") : num}</span><div><strong>${num}. ${e(title)}</strong><small>${e(desc)}</small></div></li>`,
       )
       .join("")}
   </ol>
