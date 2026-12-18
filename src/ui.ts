@@ -25,7 +25,10 @@ export function bytes(n: unknown, lang: Lang = "tr"): string {
   return `${format(value / 1000 ** i, 1, lang)} ${["B", "KB", "MB", "GB", "TB"][i]}`;
 }
 export function compareRaw(a: string, b: string, lang: Lang = "tr"): number {
-  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+  const aIsCounter = /^\d+$/.test(a);
+  const bIsCounter = /^\d+$/.test(b);
+  if (aIsCounter !== bIsCounter) return aIsCounter ? -1 : 1;
+  if (aIsCounter) {
     const first = BigInt(a),
       second = BigInt(b);
     return first === second ? 0 : first > second ? 1 : -1;
@@ -203,7 +206,7 @@ export function aiNaturalFilter<
     [["veritabani", "kod", "ayar", "database", "code", "config", "vibe", "proje", "project"], ["database_code"]],
     [systemTerms, ["system_lib"]],
   ];
-  const extensions = new Set(["exe", "msi", "pdf", "doc", "png", "jpg", "mp4", "mp3", "zip", "rar", "7z", "sqlite", "json", "dll", "sys"]);
+  const extensions = new Set(["exe", "msi", "pdf", "doc", "docx", "xlsx", "pptx", "png", "jpg", "mp4", "mp3", "zip", "rar", "7z", "sqlite", "json", "dll", "sys"]);
   const healthTerms = ["saglam", "yuksek", "kesin", "bozulmamis", "healthy", "intact", "good", "solid", "high"];
   const matchesSystem = tokens.some((token) => systemTerms.includes(token) || /(?:^|\.)(dll|sys)$/.test(token));
   const matchesCategory = typeof categoryFilter === "function" ? categoryFilter : (item: T) =>

@@ -56,6 +56,26 @@ test("raw sorting preserves precision and escapes device text", () => {
     "&lt;img src=x onerror=&quot;boom&quot;&gt;",
   );
 });
+test("mixed raw SMART counters and text sort consistently in both directions", () => {
+  for (const lang of ["en", "tr"] as const) {
+    const asc = (a: string, b: string) => compareRaw(a, b, lang);
+    const desc = (a: string, b: string) => compareRaw(b, a, lang);
+    for (const rows of [
+      ["2", "10", "1h"], ["2", "1h", "10"],
+      ["10", "2", "1h"], ["10", "1h", "2"],
+      ["1h", "2", "10"], ["1h", "10", "2"],
+    ]) {
+      assert.deepEqual([...rows].sort(asc), ["2", "10", "1h"]);
+      assert.deepEqual([...rows].sort(desc), ["1h", "10", "2"]);
+    }
+
+    const rows = ["Cihaz", "9007199254740993", "Çağrı", "9007199254740992"];
+    const text = lang === "en" ? ["Çağrı", "Cihaz"] : ["Cihaz", "Çağrı"];
+    const expected = ["9007199254740992", "9007199254740993", ...text];
+    assert.deepEqual([...rows].sort(asc), expected);
+    assert.deepEqual([...rows].sort(desc), [...expected].reverse());
+  }
+});
 test("real writes never become available for replay stale busy or unmapped drives", () => {
   const disk = {
     stable_identity: true,
@@ -556,6 +576,25 @@ test("aiNaturalFilter recognizes English semantic tokens", () => {
     aiNaturalFilter(items, "game", "all").map((x) => x.id),
     ["3"],
   );
+});
+
+test("aiNaturalFilter matches Office extensions exactly without changing filename searches", () => {
+  const items = [
+    { name: "report.DOCX", extension: "DOCX", original_path: "/office/report.DOCX" },
+    { name: "notes.docx", extension: "docx", original_path: "/office/notes.docx" },
+    { name: "budget.XLSX", extension: ".XLSX", original_path: "/office/budget.XLSX" },
+    { name: "slides.PPTX", extension: "PPTX", original_path: "/office/slides.PPTX" },
+    { name: "report.docx.bak", extension: "bak", original_path: "/office/report.docx.bak" },
+    { name: "index.txt", extension: "txt", original_path: "/drafts.docx/index.txt" },
+  ].map((item) => ({ ...item, category: "document", confidence: 90 }));
+  const names = (query: string) => aiNaturalFilter(items, query).map((item) => item.name);
+
+  assert.deepEqual(names(".DoCx"), ["report.DOCX", "notes.docx"]);
+  assert.deepEqual(names("xLsX"), ["budget.XLSX"]);
+  assert.deepEqual(names(".pPtX"), ["slides.PPTX"]);
+  assert.deepEqual(names("report"), ["report.DOCX", "report.docx.bak"]);
+  assert.deepEqual(names("report.docx.bak"), ["report.docx.bak"]);
+  assert.deepEqual(names("document .docx report"), ["report.DOCX"]);
 });
 
 test("canStart and canMaintain block disks with read_incomplete true", () => {
