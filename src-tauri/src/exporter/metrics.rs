@@ -220,6 +220,15 @@ pub fn render_prometheus_metrics(
     );
     emit_optional_family(
         &mut out,
+        "ssd_sentinel_drive_temperature_limit_celsius",
+        "gauge",
+        "Drive-reported maximum operating temperature in degrees Celsius.",
+        disks,
+        &drive_labels,
+        |d| json_num(&d["metrics"]["temperature_limit_c"]),
+    );
+    emit_optional_family(
+        &mut out,
         "ssd_sentinel_drive_capacity_bytes",
         "gauge",
         "Reported physical drive capacity in bytes.",
@@ -362,6 +371,54 @@ mod tests {
         assert!(!snap
             .metrics_text
             .contains("ssd_sentinel_drive_media_errors_total"));
+        assert!(!snap
+            .metrics_text
+            .contains("ssd_sentinel_drive_temperature_limit_celsius"));
+    }
+
+    #[test]
+    fn exports_drive_reported_temperature_limit_independently_of_cli_thresholds() {
+        let state = json!({ "disks": [
+            {
+                "id": "with-limit",
+                "device": "fixture-a",
+                "model": "Example SSD",
+                "type": "NVMe SSD",
+                "health": { "status": "ok" },
+                "metrics": { "temperature_c": 58, "temperature_limit_c": 72 }
+            },
+            {
+                "id": "without-limit",
+                "device": "fixture-b",
+                "model": "Example HDD",
+                "type": "HDD",
+                "health": { "status": "ok" },
+                "metrics": { "temperature_c": 42 }
+            }
+        ] });
+        let snap = render_prometheus_metrics(&state, 55.0, 65.0, 50.0, 0.0, 100);
+        let limit_lines: Vec<_> = snap
+            .metrics_text
+            .lines()
+            .filter(|line| line.contains("ssd_sentinel_drive_temperature_limit_celsius"))
+            .collect();
+        assert_eq!(limit_lines, [
+            "# HELP ssd_sentinel_drive_temperature_limit_celsius Drive-reported maximum operating temperature in degrees Celsius.",
+            "# TYPE ssd_sentinel_drive_temperature_limit_celsius gauge",
+            r#"ssd_sentinel_drive_temperature_limit_celsius{id="with-limit",device="fixture-a",model="Example SSD",type="NVMe SSD"} 72"#,
+        ]);
+        assert!(snap.metrics_text.lines().any(|line| line ==
+            r#"ssd_sentinel_drive_temperature_celsius{id="with-limit",device="fixture-a",model="Example SSD",type="NVMe SSD"} 58"#));
+        assert!(snap.metrics_text.lines().any(|line| line ==
+            r#"ssd_sentinel_drive_temperature_celsius{id="without-limit",device="fixture-b",model="Example HDD",type="HDD"} 42"#));
+        assert!(snap
+            .metrics_text
+            .contains("ssd_sentinel_warning_temp_threshold_celsius 55\n"));
+        assert!(snap
+            .metrics_text
+            .contains("ssd_sentinel_critical_temp_threshold_celsius 65\n"));
+        assert!(snap.metrics_text.lines().any(|line| line ==
+            r#"ssd_sentinel_drive_check_severity{id="with-limit",device="fixture-a",model="Example SSD",type="NVMe SSD"} 1"#));
     }
 
     #[test]
