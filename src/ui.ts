@@ -203,7 +203,7 @@ export function aiNaturalFilter<
     [["veritabani", "kod", "ayar", "database", "code", "config", "vibe", "proje", "project"], ["database_code"]],
     [systemTerms, ["system_lib"]],
   ];
-  const extensions = new Set(["exe", "msi", "pdf", "doc", "png", "jpg", "mp4", "mp3", "zip", "rar", "7z", "sqlite", "json", "dll", "sys"]);
+  const extensions = new Set(["exe", "msi", "pdf", "doc", "docx", "xlsx", "pptx", "png", "jpg", "mp4", "mp3", "zip", "rar", "7z", "sqlite", "json", "dll", "sys"]);
   const healthTerms = ["saglam", "yuksek", "kesin", "bozulmamis", "healthy", "intact", "good", "solid", "high"];
   const matchesSystem = tokens.some((token) => systemTerms.includes(token) || /(?:^|\.)(dll|sys)$/.test(token));
   const matchesCategory = typeof categoryFilter === "function" ? categoryFilter : (item: T) =>
