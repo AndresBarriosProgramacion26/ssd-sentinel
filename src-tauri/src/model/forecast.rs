@@ -125,24 +125,29 @@ pub fn compute_health_forecast(disk: &Disk, history: &[Value]) -> Value {
         Some((avg * 10.0).round() / 10.0)
     };
 
-    let written_points: Vec<(DateTime<Utc>, u128)> = samples
+    let mut written_points = samples
         .iter()
-        .filter_map(|(ts, v)| parse_u128_value(&v["written_bytes"]).map(|w| (*ts, w)))
-        .collect();
-    let raw_daily_written_gb = match (written_points.first(), written_points.last()) {
-        (Some((t0, w0)), Some((t1, w1))) => {
-            let dt = t1.signed_duration_since(*t0).num_seconds();
-            if dt >= 3600 && w1 >= w0 {
-                let days = dt as f64 / 86_400.0;
-                let gb = (w1 - w0) as f64 / 1_000_000_000.0;
-                let rate = gb / days;
-                rate.is_finite().then_some(rate)
-            } else {
-                None
+        .rev()
+        .filter_map(|(ts, v)| parse_u128_value(&v["written_bytes"]).map(|w| (*ts, w)));
+    let latest_written = written_points.next();
+    let raw_daily_written_gb = latest_written.and_then(|(end, total)| {
+        let (mut start, mut baseline) = (end, total);
+        for (ts, bytes) in written_points {
+            // A larger earlier reading belongs to the run before the counter reset.
+            if bytes > baseline {
+                break;
             }
+            (start, baseline) = (ts, bytes);
         }
-        _ => None,
-    };
+        let seconds = end.signed_duration_since(start).num_seconds();
+        if seconds < 3600 {
+            return None;
+        }
+        let days = seconds as f64 / 86_400.0;
+        let gb = (total - baseline) as f64 / 1_000_000_000.0;
+        let rate = gb / days;
+        rate.is_finite().then_some(rate)
+    });
     let daily_written_gb = raw_daily_written_gb.map(|g| (g * 100.0).round() / 100.0);
 
     let is_hdd = disk.kind == "HDD";
@@ -154,7 +159,7 @@ pub fn compute_health_forecast(disk: &Disk, history: &[Value]) -> Value {
                     .filter(|v| v.is_finite() && *v > 0.0)
                     .unwrap_or_else(|| f64::from(100u32.saturating_sub(rem_pct)));
                 let current_written = parse_u128_value(&disk.metrics["written_bytes"])
-                    .or_else(|| written_points.last().map(|(_, w)| *w));
+                    .or_else(|| latest_written.map(|(_, w)| w));
                 if used_pct >= 1.0 {
                     current_written.filter(|w| *w > 0).and_then(|total_w| {
                         let total_gb = total_w as f64 / 1_000_000_000.0;
@@ -324,6 +329,65 @@ mod tests {
         assert_eq!(parse_counter(&s2, "5", true), Some(8));
         assert_eq!(parse_counter_delta(&s1, &s2, "5", true), Some(5));
         assert_eq!(parse_counter_delta(&s1, &s2, "big", false), Some(-4));
+    }
+
+    fn forecast_writes(points: &[(i64, Option<&str>)]) -> Value {
+        let ssd = normalise(&json!({
+            "device": { "protocol": "NVMe", "type": "nvme" },
+            "smart_status": { "passed": true },
+            "nvme_smart_health_information_log": {
+                "percentage_used": 10, "critical_warning": 0, "media_errors": 0,
+                "available_spare": 100, "available_spare_threshold": 10
+            }
+        }));
+        let history: Vec<_> = points
+            .iter()
+            .map(|&(minute, bytes)| {
+                let time = DateTime::from_timestamp(minute * 60, 0).unwrap();
+                let mut sample = json!({ "time": time.to_rfc3339() });
+                if let Some(bytes) = bytes {
+                    sample["written_bytes"] = json!(bytes);
+                }
+                sample
+            })
+            .collect();
+        compute_health_forecast(&ssd, &history)
+    }
+
+    #[test]
+    fn write_forecast_restarts_at_the_last_decrease() {
+        let forecast = forecast_writes(&[
+            (0, Some("100000000000")),
+            (1440, Some("5000000000")),
+            (2880, Some("120000000000")),
+        ]);
+        assert_eq!(forecast["daily_written_gb"], 115.0);
+    }
+
+    #[test]
+    fn write_forecast_requires_an_hour_since_the_last_reset() {
+        let forecast = forecast_writes(&[
+            (0, Some("100000000000")),
+            (1440, Some("5000000000")),
+            (2880, Some("140000000000")),
+            (4320, Some("2000000000")),
+            (4379, Some("120000000000")),
+        ]);
+        assert_eq!(forecast["ready"], true);
+        assert_eq!(forecast["daily_written_gb"], Value::Null);
+        assert_eq!(forecast["estimated_remaining_years"], Value::Null);
+    }
+
+    #[test]
+    fn write_forecast_ignores_missing_readings_without_resetting() {
+        let first = (0, Some("100000000000"));
+        let middle = (1440, Some("105000000000"));
+        let last = (2880, Some("120000000000"));
+        for points in [[first, middle, last], [first, (1440, None), last]] {
+            let forecast = forecast_writes(&points);
+            assert_eq!(forecast["daily_written_gb"], 10.0);
+            assert!(forecast["estimated_remaining_years"].is_number());
+        }
     }
 
     #[test]
