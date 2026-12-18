@@ -1,8 +1,14 @@
 import type { Lang } from "./i18n";
 
 export function format(n: unknown, digits = 0, lang: Lang = "tr"): string {
-  if (n === null || n === undefined || n === "" || typeof n === "boolean")
+  if (
+    n === null ||
+    n === undefined ||
+    typeof n === "boolean" ||
+    (typeof n === "string" && n.trim() === "")
+  ) {
     return "—";
+  }
   const value = Number(n);
   return Number.isFinite(value)
     ? value.toLocaleString(lang === "en" ? "en-US" : "tr-TR", {
