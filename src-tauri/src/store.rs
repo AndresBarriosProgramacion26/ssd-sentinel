@@ -161,11 +161,11 @@ impl Store {
         for row in rows {
             let (time, text) = row.map_err(err)?;
             let mut value: Value = serde_json::from_str(&text).map_err(err)?;
-            value["time"] = json!(time);
+            value["time"] = Value::String(time);
             result.push(value);
         }
         result.reverse();
-        Ok(json!(result))
+        Ok(Value::Array(result))
     }
 
     pub fn events(&self, id: Option<&str>, source: &str) -> Result<Value, String> {
