@@ -56,6 +56,26 @@ test("raw sorting preserves precision and escapes device text", () => {
     "&lt;img src=x onerror=&quot;boom&quot;&gt;",
   );
 });
+test("mixed raw SMART counters and text sort consistently in both directions", () => {
+  for (const lang of ["en", "tr"] as const) {
+    const asc = (a: string, b: string) => compareRaw(a, b, lang);
+    const desc = (a: string, b: string) => compareRaw(b, a, lang);
+    for (const rows of [
+      ["2", "10", "1h"], ["2", "1h", "10"],
+      ["10", "2", "1h"], ["10", "1h", "2"],
+      ["1h", "2", "10"], ["1h", "10", "2"],
+    ]) {
+      assert.deepEqual([...rows].sort(asc), ["2", "10", "1h"]);
+      assert.deepEqual([...rows].sort(desc), ["1h", "10", "2"]);
+    }
+
+    const rows = ["Cihaz", "9007199254740993", "Çağrı", "9007199254740992"];
+    const text = lang === "en" ? ["Çağrı", "Cihaz"] : ["Cihaz", "Çağrı"];
+    const expected = ["9007199254740992", "9007199254740993", ...text];
+    assert.deepEqual([...rows].sort(asc), expected);
+    assert.deepEqual([...rows].sort(desc), [...expected].reverse());
+  }
+});
 test("real writes never become available for replay stale busy or unmapped drives", () => {
   const disk = {
     stable_identity: true,

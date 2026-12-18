@@ -25,7 +25,10 @@ export function bytes(n: unknown, lang: Lang = "tr"): string {
   return `${format(value / 1000 ** i, 1, lang)} ${["B", "KB", "MB", "GB", "TB"][i]}`;
 }
 export function compareRaw(a: string, b: string, lang: Lang = "tr"): number {
-  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+  const aIsCounter = /^\d+$/.test(a);
+  const bIsCounter = /^\d+$/.test(b);
+  if (aIsCounter !== bIsCounter) return aIsCounter ? -1 : 1;
+  if (aIsCounter) {
     const first = BigInt(a),
       second = BigInt(b);
     return first === second ? 0 : first > second ? 1 : -1;
