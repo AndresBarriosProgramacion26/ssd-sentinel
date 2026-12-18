@@ -324,3 +324,111 @@ test("surfaceView renders checkpoint resume banner, damaged files, ZBR curve, an
   assert.ok(!ssdHtml.includes('value="bad_zone_isolate"'));
   setLang("tr");
 });
+
+test("surfaceView marks only the rendered active workflow step as current", () => {
+  const disk = makeDisk();
+  const runningScan: Job = {
+    id: "mock-scan",
+    kind: "surface",
+    disk_id: disk.id,
+    model: disk.model,
+    letter: "D",
+    options: { mode: "physical_scan" },
+    status: "running",
+    phase: "Scanning",
+    progress: 25,
+    completed: 1,
+    total: 4,
+    started_at: "2026-01-01T00:00:00Z",
+    finished_at: null,
+    error: null,
+    cleanup_error: null,
+    read_bytes: 0,
+    write_bytes: 0,
+    prepared_bytes: 0,
+    results: [],
+    blocks: [],
+    summary: {},
+    damaged_files: [],
+  };
+  const cleanScan: Job = {
+    ...runningScan,
+    status: "completed",
+    progress: 100,
+    completed: 4,
+    finished_at: "2026-01-01T00:01:00Z",
+    repair_summary: {
+      full_surface: true,
+      targets: [],
+      diagnosis: {
+        score: 100,
+        verdict: "healthy",
+        title: "Clean",
+        advice: "None",
+        recommended_mode: null,
+        unreadable: 0,
+        weak: 0,
+        slow: 0,
+        dead_zones: 0,
+      },
+    },
+  };
+  const scanWithTargets: Job = {
+    ...cleanScan,
+    repair_summary: {
+      full_surface: true,
+      targets: [{ offset: 4096, len: 4096, kind: "weak_sector" }],
+    },
+  };
+  const runningPinpoint: Job = {
+    ...runningScan,
+    options: { mode: "magnetic_refresh" },
+  };
+  const completedPinpoint: Job = {
+    ...cleanScan,
+    options: runningPinpoint.options,
+    repair_summary: { engine: "pinpoint" },
+  };
+
+  const cases = [
+    { name: "running scan", job: runningScan, current: [1] },
+    { name: "diagnosis with targets", job: scanWithTargets, current: [2] },
+    { name: "running pinpoint", job: runningPinpoint, current: [3] },
+    { name: "completed pinpoint", job: completedPinpoint, current: [] },
+    { name: "diagnosis with no targets", job: cleanScan, current: [] },
+  ];
+  for (const lang of ["en", "tr"] as const) {
+    setLang(lang);
+    for (const { name, job, current } of cases) {
+      const html = surfaceView({
+        disk,
+        state: makeState({ disks: [disk], job }),
+        letter: "D",
+        job,
+        surfaceHistory: [],
+        surfaceCheckpoint: null,
+        blockIndex: 0,
+        scan: { mode: "physical_scan", size_mib: "auto" },
+        pending: false,
+      });
+      const steps = [...html.matchAll(/<li class="surface-step [^"]+"[^>]*>/g)];
+      const scenario = `${lang}: ${name}`;
+      assert.equal(steps.length, 3, scenario);
+      assert.deepEqual(
+        steps.flatMap(([tag], i) => tag.includes("step-active") ? [i + 1] : []),
+        current,
+        scenario,
+      );
+      assert.deepEqual(
+        steps.flatMap(([tag], i) => tag.includes(' aria-current="step"') ? [i + 1] : []),
+        current,
+        scenario,
+      );
+      assert.equal(
+        steps.filter(([tag]) => tag.includes(" aria-current=")).length,
+        current.length,
+        scenario,
+      );
+    }
+  }
+});
