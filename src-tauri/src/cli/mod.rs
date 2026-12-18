@@ -151,9 +151,9 @@ pub fn evaluate_health_check(
             sev = sev.max(1);
             reasons.push("smart_read_incomplete".into());
         }
-        if health_status == "warning" {
+        if matches!(health_status, "warning" | "unknown") {
             sev = sev.max(1);
-            reasons.push("health_status=warning".into());
+            reasons.push(format!("health_status={health_status}"));
         }
         if let Some(p) = health_pct {
             if p < min_health {
@@ -1218,6 +1218,31 @@ mod tests {
                 leftover.display()
             );
         }
+    }
+
+    #[test]
+    fn check_warns_when_a_complete_read_has_no_health_assessment() {
+        let mut state = json!({
+            "stale": false,
+            "disks": [{
+                "read_incomplete": false,
+                "health": {"status": "unknown", "percent": null},
+                "metrics": {"temperature_c": 35}
+            }]
+        });
+        let (code, report) = evaluate_health_check(&state, 55.0, 65.0, 50.0);
+        assert_eq!(code, 1);
+        assert_eq!(report["status"], "warning");
+        assert_eq!(report["drives"][0]["status"], "warning");
+        assert_eq!(
+            report["drives"][0]["reasons"],
+            json!(["health_status=unknown"])
+        );
+
+        state["disks"][0]["metrics"]["temperature_c"] = json!(70);
+        let (code, report) = evaluate_health_check(&state, 55.0, 65.0, 50.0);
+        assert_eq!(code, 2);
+        assert_eq!(report["drives"][0]["status"], "critical");
     }
 
     #[test]

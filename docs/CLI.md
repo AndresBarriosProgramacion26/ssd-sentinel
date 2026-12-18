@@ -83,7 +83,7 @@ ssd-sentinel --cli check --snapshot-dir src-tauri/tests/fixtures --json
 | Exit Code | Meaning | Trigger Condition |
 |---:|---|---|
 | `0` | **OK** | All drives report `ok` status, `temperature_c < --warn-temp`, `health.percent >= --min-health`, and `read_incomplete == false` |
-| `1` | **WARNING** | Any drive has `read_incomplete == true`, `health.status == "warning"`, `temperature_c >= --warn-temp`, or `health.percent < --min-health` |
+| `1` | **WARNING** | Any drive has `read_incomplete == true`, `health.status` of `warning` or `unknown`, `temperature_c >= --warn-temp`, or `health.percent < --min-health` |
 | `2` | **CRITICAL** | `stale == true`, zero drives detected, any drive has `health.status` in `["critical", "failing"]`, or `temperature_c >= --crit-temp` |
 | `3` | **UNKNOWN / ERROR** | Invalid threshold flag values or core initialization error |
 
