@@ -324,6 +324,29 @@ test("overviewView and smartView render localized HTML with XSS escaping", () =>
   assert.ok(ovTr.includes("96<small>%</small>"));
 });
 
+test("SMART filters keep the inspector and highlighted row in sync", () => {
+  const disk = sampleDisk();
+  disk.smart.push({ ...disk.smart[0], id: "197", original: "Current_Pending_Sector", level: "warning" });
+  const props = { disk, state: null, search: "", filter: "all", sort: "id", field: "5", advanced: false };
+  setLang("en");
+  try {
+    for (const change of [{ search: "Current_Pending_Sector" }, { filter: "warnings" }]) {
+      const html = smartView({ ...props, ...change });
+      assert.match(html, /<tr class="highlighted">/);
+      assert.ok(html.includes('<dt>Attribute ID</dt><dd class="mono">197</dd>'));
+    }
+
+    const noMatch = smartView({ ...props, search: "no-such-attribute" });
+    assert.ok(!noMatch.includes("<dt>Attribute ID</dt>"));
+    assert.ok(!noMatch.includes("The device reported no SMART rows"));
+    assert.ok(noMatch.includes('<aside class="smart-inspector card"><div class="empty-state">'));
+    assert.ok(smartView(props).includes('<dt>Attribute ID</dt><dd class="mono">5</dd>'));
+    assert.ok(smartView({ ...props, disk: { ...disk, smart: [] } }).includes("The device reported no SMART rows"));
+  } finally {
+    setLang("tr");
+  }
+});
+
 test("historyView renders samples, charts, and events with escaping", () => {
   const d = sampleDisk();
   const st = sampleState();
